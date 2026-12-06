@@ -327,7 +327,8 @@ final recipe or physical-Mac acceptance.
 
 Prerequisites, from the clone root on an Apple Silicon Mac (native arm64 shell):
 Xcode 16.4 or 27.2, the only versions `bundle.sh` accepts (Apple supports 16.4 on
-macOS 15.3 through 26.1.x; use 27.2 on newer macOS; do not widen the check
+macOS 15.3 through 26.1.x and 27.2 on macOS 26.6 or later, so neither
+builds on macOS 26.2 to 26.5.x; do not widen the check
 without a build, test and transcription run with the new version). Without
 `DEVELOPER_DIR` the script uses `/Applications/Xcode_16.4.app` when present,
 otherwise the `xcode-select` choice. Also needed: uv (the version `python-backend.yml`

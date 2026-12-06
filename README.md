@@ -84,9 +84,10 @@ source code character by character.
 
 - A Mac with **Apple Silicon** (M1 or later), running macOS 15.3 or later.
 - **Xcode 16.4 or 27.2.** The build script accepts only these two versions;
-  they can sit beside other Xcode versions. Use 27.2 on macOS 26.2 or later,
-  where Apple does not support 16.4. Built with 27.2, the app uses the Liquid
-  Glass look and needs macOS 26 or later.
+  they can sit beside other Xcode versions. Apple supports 16.4 on macOS 15.3
+  through 26.1.x and 27.2 on macOS 26.6 or later, so a Mac on macOS 26.2 to
+  26.5.x cannot build Hagig; update macOS first. Built with 27.2, the app
+  uses the Liquid Glass look and needs macOS 26 or later.
 - **[uv](https://docs.astral.sh/uv/)**, to build the bundled Python backend (CI
   uses 0.12.9).
 - **[just](https://just.systems)**, which runs the build, install and uninstall
@@ -325,6 +326,11 @@ runtime observation and blocked-network runs have been recorded on hosted macOS
 for both engines (see [backend guidance](backend/AGENTS.md#engine-auto-download-audit-49)),
 but no dependency has passed its privacy adoption gate, and finite tests cannot
 prove absolute privacy.
+
+Deciding whether to install Hagig on a work Mac? The
+[security and privacy audit](docs/SECURITY-PRIVACY-AUDIT.md) summarizes the
+risks, dependencies and network behavior for you and your security team, with
+cited sources.
 
 ## Project status
 
