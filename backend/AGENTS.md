@@ -547,7 +547,7 @@ platform_machine == 'arm64'` (an empty extra elsewhere). Plain `uv sync
 must run `uv sync --frozen --no-dev --extra qwen3-asr --extra mlx-whisper`.
 transformers 5.22.2 is newer than `exclude-newer`, so `exclude-newer-package`
 admits it alone. Engine transitives: huggingface-hub 2.4.0 (with httpx2
-2.16.0, httpcore2 2.16.0, truststore 0.10.5, hf-xet 1.8.0, filelock 4.2.7,
+2.16.0, httpcore2 2.16.0, truststore 0.10.5, hf-xet 1.8.0, filelock 4.3.2,
 fsspec 2026.9.0; httpx2-jsfetch 1.0 on Emscripten only), tokenizers 0.23.3,
 safetensors 0.8.0, regex 2026.9.29, jinja2 3.1.6, markupsafe 3.0.4, networkx
 3.7, sympy 1.14.0, mpmath 1.3.0, setuptools 84.2.1, tqdm 4.70.1; on Apple
@@ -576,7 +576,7 @@ numpy, pydantic-core, httptools, uvloop, watchfiles, pyyaml, ruff and ty.
 
 Findings to carry forward (source inspection only, not runtime observation):
 
-- fastapi 0.162 requires `opentelemetry-api` (since fastapi 0.142.0; 0.141.1 is
+- fastapi 0.165 requires `opentelemetry-api` (since fastapi 0.142.0; 0.141.1 is
   the last release without it) and has native telemetry that turns on when a
   global provider exists or `FASTAPI_OTEL_AUTO_CONFIGURE=true`. `create_app`
   disables all native telemetry (tested with the auto-configure variables set).
