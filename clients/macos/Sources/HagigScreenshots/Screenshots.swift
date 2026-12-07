@@ -16,9 +16,9 @@ struct Screenshots {
         NSApp.setActivationPolicy(.accessory)
         let output = URL(fileURLWithPath: arguments[2], isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let pages = ["models", "modelConsent", "modelDownloading", "modelFailed", "settings", "settingsExternal"]
+        let pages = ["models", "modelConsent", "modelDownloading", "modelFailed", "settings", "settingsExternal", "settingsShortScreen"]
         let names = arguments[1] == "proof" ? ["ready"] :
-            ["ready", "readyExternal", "awaitingAdmission", "recording", "nearLimit", "transcribing", "fallback",
+            ["ready", "readyExternal", "awaitingAdmission", "awaitingAdmissionExternal", "recording", "nearLimit", "transcribing", "fallback",
              "fallbackExternal", "copied", "cancelled", "noSpeech"] + DemoIssue.allCases.map(\.rawValue) + pages
         // External mode as `hagig settings show` reports it; synthetic, no key.
         let presets = ["openai": ProviderPreset(baseUrl: "https://api.openai.com/v1", model: "gpt-transcribe"),
@@ -64,13 +64,13 @@ struct Screenshots {
                                                              cancelShortcut: "ctrl+option+escape"),
                                     settingsPath: "/Users/you/.config/hagig/config.toml",
                                     logsDir: "/Users/you/.local/state/hagig/logs")
-            case "settingsExternal":
+            case "settingsExternal", "settingsShortScreen": // short screen: the page scrolls
                 preferences.preview(page: .settings, models: registry(installed: []), configured: nil,
                                     settings: externalSettings, settingsPath: "/Users/you/.config/hagig/config.toml",
                                     logsDir: "/Users/you/.local/state/hagig/logs",
                                     apiKeys: ["openai": false, "openrouter": true, "custom": false],
                                     engines: ["mlx-whisper", "openai-compatible", "qwen3-asr"], presets: presets)
-            case "readyExternal":
+            case "readyExternal", "awaitingAdmissionExternal":
                 preferences.preview(page: nil, models: [], configured: nil, settings: externalSettings, presets: presets)
             default: break
             }
@@ -82,7 +82,7 @@ struct Screenshots {
                 // Every other state follows an admission, which names the model;
                 // a settings problem stops the service before any admission.
                 let id = presentation.reserve()
-                if name != "awaitingAdmission" {
+                if !name.hasPrefix("awaitingAdmission") {
                     _ = presentation.admit(requestID: id, editorMode: name == "copied" ? .vim : .standard,
                                            modelID: external ? "openai/whisper-large-v3-turbo" : "qwen3-asr-0.6b",
                                            provider: external ? "openrouter" : nil,
@@ -96,7 +96,7 @@ struct Screenshots {
             if let issue = DemoIssue(rawValue: name) {
                 presentation.show(issue: issue, detail: issue == .configuration ?
                     "config_invalid: model.id missing; set [model] id in /Users/you/.config/hagig/config.toml" : nil)
-            } else if !["ready", "readyExternal", "awaitingAdmission"].contains(name), !pages.contains(name) {
+            } else if !["ready", "readyExternal", "awaitingAdmission", "awaitingAdmissionExternal"].contains(name), !pages.contains(name) {
                 if name == "nearLimit", let id = presentation.requestID {
                     presentation.warnNearLimit(requestID: id)
                 }
@@ -119,6 +119,7 @@ struct Screenshots {
                                      setup: setup, preferences: preferences, loginItem: .inert,
                                      revealLogs: { _ in }, // inert: shows the button, opens nothing
                                      copy: { _ in false })
+                    .limitingPages(to: name == "settingsShortScreen" ? 520 : nil)
                     .background(Color(nsColor: .windowBackgroundColor))
                     .environment(\.colorScheme, dark ? .dark : .light)
                 // ImageRenderer omits AppKit-backed controls. Cache the hosted native view

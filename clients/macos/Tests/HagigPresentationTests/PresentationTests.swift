@@ -162,4 +162,16 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(modelDisplayName("whisper-large-v3-turbo"), "Whisper large-v3 turbo")
         XCTAssertEqual(modelDisplayName("future-model-9"), "future-model-9")
     }
+
+    func testExternalBadgeShowsWhilePreparingToRecord() {
+        let external = StoredSettings(modelId: nil, transcriptionMode: "external", provider: "openrouter")
+        let local = StoredSettings(modelId: "qwen3-asr-0.6b")
+        // Before admission the settings decide: the badge must not vanish while preparing.
+        XCTAssertEqual(HagigView.externalProvider(stage: .awaitingAdmission, admitted: nil, settings: external), "openrouter")
+        XCTAssertNil(HagigView.externalProvider(stage: .awaitingAdmission, admitted: nil, settings: local))
+        // Once admitted, the server's answer for that request wins over a since-edited file.
+        XCTAssertEqual(HagigView.externalProvider(stage: .recording, admitted: "openai", settings: local), "openai")
+        XCTAssertNil(HagigView.externalProvider(stage: .transcribing, admitted: nil, settings: external))
+        XCTAssertEqual(HagigView.externalProvider(stage: .ready, admitted: nil, settings: external), "openrouter")
+    }
 }

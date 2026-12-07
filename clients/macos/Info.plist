@@ -23,6 +23,6 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Hagig uses the microphone for local dictation only when you choose Record. Recordings stay in memory and are not saved by Hagig.</string>
+    <string>Hagig uses the microphone only when you choose Record. Recordings stay in memory and are not saved by Hagig. They are transcribed on this Mac unless you chose an external API in Settings.</string>
 </dict>
 </plist>

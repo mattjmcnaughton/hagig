@@ -74,6 +74,9 @@ public struct HagigView: View {
     /// Set while the surface is in the shortcut panel, which is not key, so
     /// Return and Escape reach the user's app; the hint names these instead.
     private var panelShortcuts: PanelShortcuts?
+    /// The tallest a setup page may be before it scrolls; nil never limits it.
+    /// The shell sets it from the screen, so Settings is never cut off.
+    private var pageHeightLimit: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.openURL) private var openURL
     private var reduceMotion: Bool { systemReduceMotion || !animateActivity }
@@ -111,6 +114,13 @@ public struct HagigView: View {
         return view
     }
 
+    /// The same view, with setup pages scrolling past `height` points.
+    public func limitingPages(to height: CGFloat?) -> HagigView {
+        var view = self
+        view.pageHeightLimit = height
+        return view
+    }
+
     /// The same view, with review's Copy all and Dismiss on these chords.
     public func reviewing(_ shortcuts: ReviewShortcuts) -> HagigView {
         var view = self
@@ -126,10 +136,18 @@ public struct HagigView: View {
         }
     }
 
-    /// During a request, the server's answer; otherwise the settings file's.
     private var externalProvider: String? {
-        if idle, let settings = preferences?.settings { return settings.external ? settings.provider : nil }
-        return presentation.provider
+        Self.externalProvider(stage: presentation.stage, admitted: presentation.provider,
+                              settings: preferences?.settings)
+    }
+
+    /// The provider the header badge names. Once admitted, the server's answer
+    /// for that request; before admission (including Preparing to record) and
+    /// outside a request, the settings file's, which the next server uses.
+    nonisolated static func externalProvider(stage: DemoStage, admitted: String?, settings: StoredSettings?) -> String? {
+        if [.recording, .transcribing, .fallback].contains(stage) { return admitted }
+        guard let settings else { return admitted }
+        return settings.external ? settings.provider : nil
     }
 
     /// Setup pages replace dictation only outside a request.
@@ -170,20 +188,22 @@ public struct HagigView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
             Divider()
-            VStack(alignment: .leading, spacing: 14) {
-                if let preferences, let page, idle {
-                    switch page {
-                    case .models: ModelLibraryView(library: preferences)
-                    case .settings: SettingsView(preferences: preferences, loginItem: loginItem, revealLogs: revealLogs)
+            if let preferences, let page, idle {
+                // As tall as the page, up to the limit; past it, the page scrolls
+                // instead of the popover running off the screen.
+                ScrollView {
+                    padded {
+                        switch page {
+                        case .models: ModelLibraryView(library: preferences)
+                        case .settings: SettingsView(preferences: preferences, loginItem: loginItem, revealLogs: revealLogs)
+                        }
                     }
-                } else {
-                    dictation
                 }
+                .frame(maxHeight: pageHeightLimit ?? .infinity)
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                padded { dictation }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
-            .padding(.bottom, 20)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.system(size: 13))
         .frame(width: 330)
@@ -191,6 +211,14 @@ public struct HagigView: View {
             if [.awaitingAdmission, .recording, .transcribing].contains(presentation.stage) { cancel() }
             else if page != nil { preferences?.close() }
         }
+    }
+
+    private func padded<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) { content() }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var dictation: some View {

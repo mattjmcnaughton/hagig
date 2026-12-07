@@ -1148,8 +1148,9 @@ These are downloaded only when you choose a model. They are listed in §2.5.
     ownership fail closed).
 
 [^infoplist]: `clients/macos/Info.plist`, `NSMicrophoneUsageDescription`: "Hagig
-    uses the microphone for local dictation only when you choose Record.
-    Recordings stay in memory and are not saved by Hagig."
+    uses the microphone only when you choose Record. Recordings stay in memory
+    and are not saved by Hagig. They are transcribed on this Mac unless you
+    chose an external API in Settings."
 
 [^sovereignty]: Australian Signals Directorate, "Open-weight AI models:
     opportunities and cyber security risks"

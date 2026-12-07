@@ -93,6 +93,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         surface.sizingOptions = .preferredContentSize
         popover.contentViewController = surface
         self.surface = surface
+        limitPages(to: nil)
         // Handle active cancellation before normal popover key processing.
         // Only events delivered to this app, and never review-mode Escape.
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -140,6 +141,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         guard let button = statusItem.button else { return }
         // The same surface, in the same state, moves back from the panel.
         hidePanel(returnFocus: false)
+        limitPages(to: button.window?.screen)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 
@@ -153,6 +155,13 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var statusState = "Ready"
+
+    /// Setup pages scroll rather than outgrow the screen: room below the menu
+    /// bar, less the header and the popover's arrow and margins.
+    private func limitPages(to screen: NSScreen?) {
+        guard let screen = screen ?? NSScreen.main else { return }
+        surface.rootView = surface.rootView.limitingPages(to: max(240, screen.visibleFrame.height - 90))
+    }
 
     /// The menu-bar item's tooltip and accessibility value. External mode is
     /// named here too, not only in the popover.
