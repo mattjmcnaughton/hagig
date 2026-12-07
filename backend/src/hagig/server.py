@@ -23,6 +23,7 @@ import uvicorn
 
 from hagig.app import create_app
 from hagig.config import Config, ConfigError, load_config
+from hagig.credentials import Keychain
 from hagig.launcher import Launcher, worker_env
 from hagig.logging import LogFile, configure_logging
 from hagig.manifest import Manifest, ManifestError, load_manifest
@@ -36,7 +37,7 @@ from hagig.paths import (
     socket_path,
 )
 from hagig.services.requests import Deadlines, RequestService
-from hagig.services.supervisor import Supervisor, WorkerSettings
+from hagig.services.supervisor import RemoteSettings, Supervisor, WorkerSettings
 
 log = structlog.get_logger()
 
@@ -63,6 +64,8 @@ def run(
     grace_seconds: float = 1.0,
     before_exit: Callable[[], Awaitable[None]] | None = None,
     manifests: Callable[[str], Manifest] = load_manifest,
+    read_key: Callable[[str], str | None] | None = None,
+    engines: frozenset[str] | None = None,
 ) -> int:
     """Serve until stopped. Returns the process exit status.
 
@@ -71,6 +74,10 @@ def run(
 
     `before_exit` runs after a stop has drained, before the socket is removed;
     tests use it to hold the stopping state.
+
+    `read_key` returns the external provider's API key (default: the macOS
+    Keychain); it is called only in external mode, at each worker launch.
+    `engines` overrides the engines this build carries (`hagig.build`).
     """
     log_file, log_code = _open_log_file(env)
     configure_logging(log_file)
@@ -81,7 +88,11 @@ def run(
     code = None
     try:
         config = load_config(config_file(env))
-        manifest = manifests(config.model.id)
+        manifest = (
+            manifests(config.model.id)
+            if config.model is not None and not config.external
+            else None
+        )
         runtime = ensure_runtime_dir(env)
         path = socket_path(runtime)
         models = models_dir(env)
@@ -103,8 +114,10 @@ def run(
             env=worker_env(env),
             models_root=models,
             manifest=manifest,
-            vocabulary=tuple(config.vocabulary.terms),
+            vocabulary=config.sent_vocabulary,
             grace_seconds=grace_seconds,
+            remote=_remote(config, read_key or Keychain().read),
+            **({"engines": engines} if engines is not None else {}),
         )
         asyncio.run(
             _serve(
@@ -150,7 +163,7 @@ async def _serve(
             timeout_graceful_shutdown=_SHUTDOWN_SECONDS,
         )
     )
-    log.info("server_started", mode=settings.mode)
+    log.info("server_started", mode="external" if config.external else settings.mode)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, service.stop)
@@ -169,6 +182,20 @@ async def _serve(
     finally:
         stopped.cancel()
         await supervisor.shutdown()
+
+
+def _remote(
+    config: Config, read_key: Callable[[str], str | None]
+) -> RemoteSettings | None:
+    if not config.external:
+        return None
+    transcription = config.transcription
+    return RemoteSettings(
+        provider=transcription.provider,
+        base_url=transcription.endpoint,
+        model=transcription.model_name,
+        read_key=read_key,
+    )
 
 
 def _open_log_file(env: Mapping[str, str]) -> tuple[LogFile | None, str | None]:

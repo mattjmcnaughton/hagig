@@ -126,9 +126,11 @@ class RequestService:
             "config_generation": self._config_generation,
             "settings": {
                 "editor_mode": self._config.editor.mode,
-                "model_id": self._config.model.id,
+                "model_id": self._config.active_model,
                 "language": "en",
             },
+            # Additive (v1 clients ignore unknown fields): where audio goes.
+            "transcription": self._transcription(),
             "audio": {"encoding": "f32le", "sample_rate_hz": 16000, "channels": 1},
             "limits": {
                 "json_body_bytes": MAX_JSON_BYTES,
@@ -143,6 +145,11 @@ class RequestService:
                 "client_wait_seconds": CLIENT_WAIT_SECONDS,
             },
         }
+
+    def _transcription(self) -> dict[str, str]:
+        if not self._config.external:
+            return {"mode": "local"}
+        return {"mode": "external", "provider": self._config.transcription.provider}
 
     def admit(self) -> dict[str, str]:
         refused = (
@@ -177,7 +184,7 @@ class RequestService:
         return {
             "request_id": active.request_id,
             "config_generation": self._config_generation,
-            "model_id": self._config.model.id,
+            "model_id": self._config.active_model,
         }
 
     def cancel(self, request_id: str) -> None:
@@ -309,7 +316,7 @@ class RequestService:
             except WorkerError as failure:
                 raise RequestError(failure.code) from None
             # The only changes to the worker's text (PROTOCOL.md, Result text).
-            terms = self._config.vocabulary.terms
+            terms = self._config.sent_vocabulary
             if text.isspace() or echoes_vocabulary(text, terms):
                 text = ""
             return result_body(text)

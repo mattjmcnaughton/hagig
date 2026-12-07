@@ -21,6 +21,10 @@ interpreter=$1
 site="$contents/Resources/python/lib/${interpreter##*/}/site-packages"
 [ -d "$site" ] || fail 'no site-packages beside the interpreter'
 wav="$root/backend/tests/fixtures/speech.wav"
+# The build mode bundle.sh recorded (full, local or remote).
+mode=$(plutil -extract mode raw -o - "$site/hagig/build.json") || fail 'no hagig/build.json build mode'
+case "$mode" in full|local|remote) ;; *) fail "unknown build mode $mode" ;; esac
+echo "Build mode: $mode"
 
 echo '== Static: signatures, architectures, loader paths, checkout references'
 plutil -lint "$contents/Info.plist"
@@ -130,18 +134,32 @@ set +e
 text=$(run "$cli" transcribe "$wav" 2> "$scratch/stderr")
 code=$?
 set -e
-[ "$code" = 1 ] && [ -z "$text" ] && [ "$(cat "$scratch/stderr")" = model_missing ] ||
+# A remote build carries no local engine, so local mode refuses before any
+# model check; the others have no model installed.
+expected=model_missing
+[ "$mode" != remote ] || expected=engine_not_installed
+[ "$code" = 1 ] && [ -z "$text" ] && [ "$(cat "$scratch/stderr")" = "$expected" ] ||
     fail "transcribe: exit $code, stderr $(head -c 200 "$scratch/stderr")"
-echo 'transcribe speech.wav: model_missing (exit 1, empty stdout).'
+echo "transcribe speech.wav: $expected (exit 1, empty stdout)."
 [ "$(field "$(run "$cli" status)" state)" = idle ] || fail 'not idle after model_missing'
 
 # The engine stack loads from the relocated bundle alone: every native library
 # resolves through the bundle's own loader paths. Not inference evidence.
-run "$interpreter" -I -c 'import importlib, sys
-for name in ("torch", "transformers", "scipy.linalg", "numba", "mlx.core", "mlx_whisper"):
-    importlib.import_module(name)
-    print("imported", name, getattr(sys.modules[name.split(".")[0]], "__version__", ""))' ||
-    fail 'an engine module did not import from the relocated bundle'
+run "$interpreter" -I - "$mode" <<'PY' || fail 'engine stacks do not match the build mode'
+import importlib, importlib.util, sys
+stacks = ("torch", "transformers", "scipy.linalg", "numba", "mlx.core", "mlx_whisper")
+if sys.argv[1] == "remote":
+    present = [n for n in stacks if importlib.util.find_spec(n.split(".")[0])]
+    assert not present, present
+    print("remote build: no local inference stack present")
+else:
+    for name in stacks:
+        importlib.import_module(name)
+        print("imported", name, getattr(sys.modules[name.split(".")[0]], "__version__", ""))
+# The external engine needs only httpx, which every build carries.
+importlib.import_module("hagig.engines.openai_compatible")
+print("imported hagig.engines.openai_compatible")
+PY
 
 # Without a model the server never launches a worker (model_missing is checked
 # first), so run the server's own required-mode argv for this bundle directly:

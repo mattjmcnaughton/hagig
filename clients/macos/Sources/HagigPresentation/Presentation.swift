@@ -4,6 +4,10 @@ import Combine
 public enum DemoIssue: String, CaseIterable {
     case modelMissing, microphonePermission, serverUnavailable, busy, workerFailed, deadlineExceeded
     case microphoneUnavailable, configuration, isolationUnavailable
+    case engineNotInstalled, externalKey, externalUnreachable, externalFailed
+
+    /// Fixed in Settings: leaving Settings returns to Ready.
+    public var settingsFix: Bool { [.configuration, .engineNotInstalled, .externalKey, .externalFailed].contains(self) }
 
     public var title: String {
         switch self {
@@ -16,6 +20,10 @@ public enum DemoIssue: String, CaseIterable {
         case .microphoneUnavailable: return "Microphone unavailable"
         case .configuration: return "Settings need attention"
         case .isolationUnavailable: return "Network isolation unavailable"
+        case .engineNotInstalled: return "Not included in this build"
+        case .externalKey: return "API key needs attention"
+        case .externalUnreachable: return "Provider unreachable"
+        case .externalFailed: return "Provider could not transcribe"
         }
     }
 
@@ -35,6 +43,14 @@ public enum DemoIssue: String, CaseIterable {
             return "The service did not start because no model is chosen yet or the settings are invalid. Choose a model, or fix the settings, then record again. Hagig never substitutes settings."
         case .isolationUnavailable:
             return "The inference worker could not start inside its network sandbox, so it was not started. Hagig never falls back to an unsandboxed worker by itself."
+        case .engineNotInstalled:
+            return "This build of Hagig does not include the transcription engine the settings choose. Choose the other transcription mode in Settings, or install the full build."
+        case .externalKey:
+            return "No API key is saved for the provider, the Keychain could not be read, or the provider refused the key. Replace the key in Settings, then record again. Nothing was transcribed on this Mac instead."
+        case .externalUnreachable:
+            return "Hagig could not reach the transcription provider. Check the connection, then record again. External mode never falls back to this Mac; choose On this Mac in Settings to transcribe locally."
+        case .externalFailed:
+            return "The provider returned an error. Check the model name in Settings, then record again. Nothing was transcribed on this Mac instead."
         }
     }
 }
@@ -59,6 +75,9 @@ public final class Presentation: ObservableObject {
     @Published public private(set) var modelID: String?
     /// The server's transcription language code from the same status.
     @Published public private(set) var language: String?
+    /// The external provider the admitted request's audio goes to (status
+    /// `transcription`), or nil when it is transcribed on this Mac.
+    @Published public private(set) var provider: String?
     /// When capture began, for the elapsed-time display.
     @Published public private(set) var recordingStarted: Date?
     /// Loudness of the most recent capture chunks (0...1, oldest first). A
@@ -85,11 +104,12 @@ public final class Presentation: ObservableObject {
     }
 
     public func admit(requestID: UUID, editorMode: EditorMode, modelID: String,
-                      language: String = "en", started: Date = Date()) -> Bool {
+                      language: String = "en", provider: String? = nil, started: Date = Date()) -> Bool {
         guard self.requestID == requestID, stage == .awaitingAdmission else { return false }
         self.editorMode = editorMode
         self.modelID = modelID
         self.language = language
+        self.provider = provider
         editorLabel = editorMode == .vim ? "Vim · Normal" : "Standard"
         recordingStarted = started
         stage = .recording

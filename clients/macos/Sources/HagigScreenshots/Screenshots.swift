@@ -16,9 +16,17 @@ struct Screenshots {
         NSApp.setActivationPolicy(.accessory)
         let output = URL(fileURLWithPath: arguments[2], isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let pages = ["models", "modelConsent", "modelDownloading", "modelFailed", "settings"]
+        let pages = ["models", "modelConsent", "modelDownloading", "modelFailed", "settings", "settingsExternal"]
         let names = arguments[1] == "proof" ? ["ready"] :
-            ["ready", "awaitingAdmission", "recording", "nearLimit", "transcribing", "fallback", "copied", "cancelled", "noSpeech"] + DemoIssue.allCases.map(\.rawValue) + pages
+            ["ready", "readyExternal", "awaitingAdmission", "recording", "nearLimit", "transcribing", "fallback",
+             "fallbackExternal", "copied", "cancelled", "noSpeech"] + DemoIssue.allCases.map(\.rawValue) + pages
+        // External mode as `hagig settings show` reports it; synthetic, no key.
+        let presets = ["openai": ProviderPreset(baseUrl: "https://api.openai.com/v1", model: "gpt-transcribe"),
+                       "openrouter": ProviderPreset(baseUrl: "https://openrouter.ai/api/v1",
+                                                    model: "openai/whisper-large-v3-turbo")]
+        let externalSettings = StoredSettings(modelId: nil, vocabulary: ["Hagig", "Ghostty", "Qwen"],
+                                              transcriptionMode: "external", provider: "openrouter")
+        let externalIssues: Set<DemoIssue> = [.externalKey, .externalUnreachable, .externalFailed]
         // Fixed synthetic inputs: a clock, a model alias, helper, settings and
         // logs paths and a loudness curve. None is a measurement, a recording or a real path.
         let clock = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -56,18 +64,28 @@ struct Screenshots {
                                                              cancelShortcut: "ctrl+option+escape"),
                                     settingsPath: "/Users/you/.config/hagig/config.toml",
                                     logsDir: "/Users/you/.local/state/hagig/logs")
+            case "settingsExternal":
+                preferences.preview(page: .settings, models: registry(installed: []), configured: nil,
+                                    settings: externalSettings, settingsPath: "/Users/you/.config/hagig/config.toml",
+                                    logsDir: "/Users/you/.local/state/hagig/logs",
+                                    apiKeys: ["openai": false, "openrouter": true, "custom": false],
+                                    engines: ["mlx-whisper", "openai-compatible", "qwen3-asr"], presets: presets)
+            case "readyExternal":
+                preferences.preview(page: nil, models: [], configured: nil, settings: externalSettings, presets: presets)
             default: break
             }
+            let external = name.hasSuffix("External") || DemoIssue(rawValue: name).map(externalIssues.contains) == true
             // Bounded synthetic gallery: review exercises Standard and Vim,
             // multiline Unicode and the current edited buffer through shared UI.
             let presentation = Presentation()
-            if !["ready", DemoIssue.configuration.rawValue].contains(name), !pages.contains(name) {
+            if !["ready", "readyExternal", DemoIssue.configuration.rawValue].contains(name), !pages.contains(name) {
                 // Every other state follows an admission, which names the model;
                 // a settings problem stops the service before any admission.
                 let id = presentation.reserve()
                 if name != "awaitingAdmission" {
                     _ = presentation.admit(requestID: id, editorMode: name == "copied" ? .vim : .standard,
-                                           modelID: "qwen3-asr-0.6b",
+                                           modelID: external ? "openai/whisper-large-v3-turbo" : "qwen3-asr-0.6b",
+                                           provider: external ? "openrouter" : nil,
                                            started: clock.addingTimeInterval(name == "nearLimit" ? -287 : -12))
                     for step in 0..<(name == "nearLimit" ? Presentation.levelCount : 30) {
                         let phrase = abs(sin(Double(step) * 0.55)) * (0.35 + 0.5 * abs(sin(Double(step) * 0.13)))
@@ -78,12 +96,12 @@ struct Screenshots {
             if let issue = DemoIssue(rawValue: name) {
                 presentation.show(issue: issue, detail: issue == .configuration ?
                     "config_invalid: model.id missing; set [model] id in /Users/you/.config/hagig/config.toml" : nil)
-            } else if !["ready", "awaitingAdmission"].contains(name), !pages.contains(name) {
+            } else if !["ready", "readyExternal", "awaitingAdmission"].contains(name), !pages.contains(name) {
                 if name == "nearLimit", let id = presentation.requestID {
                     presentation.warnNearLimit(requestID: id)
                 }
                 if !["recording", "nearLimit"].contains(name) { presentation.release() }
-                if ["fallback", "copied", "noSpeech"].contains(name), let id = presentation.requestID {
+                if ["fallback", "fallbackExternal", "copied", "noSpeech"].contains(name), let id = presentation.requestID {
                     presentation.complete(requestID: id, text: name == "noSpeech" ? "" : Presentation.fixture)
                 }
                 if name == "copied" {

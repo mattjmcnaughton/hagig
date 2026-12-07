@@ -14,6 +14,7 @@ import pytest
 
 from hagig.contract import encode_json
 from hagig.services.requests import RequestError, result_body
+from tests.support.fake_provider import FakeProvider, closed_port_url
 from tests.support.harness import LAST_CHUNK, TOKEN, RawConnection, chunk, wait_for
 
 FIXTURES = json.loads(
@@ -87,6 +88,10 @@ def server_options(given):
         options["deadlines"]["upload_start"] = 0.2
     if given.get("state") == "stopping":
         options["hold_file"] = "/nonexistent-hold-file"
+    if given.get("transcription") == "external" and given.get("api_key") != "missing":
+        options["api_key"] = "sk-fixture-not-a-real-key"
+    if given.get("engines") == "local_only":
+        options["engines"] = ["qwen3-asr", "mlx-whisper"]
     if given.get("isolation") == "unavailable" and sys.platform == "darwin":
         # Linux refuses required mode for real; macOS needs a launcher that cannot.
         options["sandbox_exec"] = "/nonexistent/sandbox-exec"
@@ -120,12 +125,36 @@ def check_response(exchange, actual):
     assert body == want
 
 
+def write_external(home, given, provider):
+    """External mode for `given`: OpenRouter for status and a missing key
+    (neither reaches the network), else a loopback provider."""
+    reply = given.get("provider_reply")
+    if reply is None:
+        home.write_external_config(provider="openrouter", model=None)
+        return
+    if reply == "unreachable":
+        home.write_external_config(base_url=closed_port_url())
+        return
+    provider.reply = {"status": reply, "json": {"error": {"code": reply}}}
+    home.write_external_config(base_url=provider.base_url)
+
+
+@pytest.fixture
+def provider():
+    fake = FakeProvider()
+    yield fake
+    fake.close()
+
+
 @pytest.mark.parametrize("exchange", SERVER_EXCHANGES, ids=lambda e: e["name"])
-def test_server_exchange(exchange, home):
+def test_server_exchange(exchange, home, provider):
     given = exchange["given"]
-    home.write_config(isolation=given.get("network_isolation", "disabled"))
-    if given.get("model", "installed") != "missing":
-        home.install_model(corrupt=given.get("model") == "corrupt")
+    if given.get("transcription") == "external":
+        write_external(home, given, provider)
+    else:
+        home.write_config(isolation=given.get("network_isolation", "disabled"))
+        if given.get("model", "installed") != "missing":
+            home.install_model(corrupt=given.get("model") == "corrupt")
     home.start_server(**server_options(given))
 
     if given.get("worker") == "running":

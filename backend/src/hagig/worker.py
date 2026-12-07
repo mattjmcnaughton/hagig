@@ -1,9 +1,15 @@
-"""Inference worker (TDD sections 2 and 6; backend/PROTOCOL.md).
+"""Transcription worker (TDD sections 2 and 6; backend/PROTOCOL.md).
 
 Run by the server as `python -I -m hagig.worker` over stdin/stdout pipes. It
-writes the ready line before importing any engine, loads the one engine the
-`load` message names through a fixed table, then answers `transcribe`
+writes the ready line before importing any engine, loads the one engine its
+first message names through a fixed table, then answers `transcribe`
 requests. Stdout carries protocol frames only; nothing is logged.
+
+Two kinds share this loop and its frames. A local worker gets `load` (a model
+directory), runs under the network-denying Seatbelt profile in required mode
+and never touches the network. A remote worker gets `load_remote` (endpoint,
+model, key) and is the only Hagig process that sends audio off the machine,
+in external mode only. Both answer `transcribe` through `Transcriber`.
 """
 
 import importlib
@@ -14,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Protocol
 
 from hagig.framing import (
+    EXTERNAL_CODES,
     HEADER,
     KIND_JSON,
     KIND_PCM,
@@ -21,6 +28,7 @@ from hagig.framing import (
     OFFLINE_ENV,
     PROTOCOL_VERSION,
     READY_LINE,
+    EngineError,
     ProtocolError,
     decode_message,
     message_frame,
@@ -33,17 +41,33 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
-class Engine(Protocol):
-    """One in-tree inference engine (TDD section 2)."""
+class Transcriber(Protocol):
+    """What every engine, local or remote, does once it is ready."""
+
+    def transcribe(
+        self, audio: "NDArray[np.float32]", vocabulary: Sequence[str]
+    ) -> str:
+        """Transcribe mono 16 kHz float32 PCM, biased towards the vocabulary.
+
+        Raises EngineError with a stable code, or anything else for
+        `worker_failed`.
+        """
+        ...
+
+
+class Engine(Transcriber, Protocol):
+    """One in-tree local inference engine (TDD section 2)."""
 
     def load(self, model_dir: Path) -> None:
         """Load the model from a local directory, or raise ModelError."""
         ...
 
-    def transcribe(
-        self, audio: "NDArray[np.float32]", vocabulary: Sequence[str]
-    ) -> str:
-        """Transcribe mono 16 kHz float32 PCM, biased towards the vocabulary."""
+
+class RemoteEngine(Transcriber, Protocol):
+    """An external speech-to-text API (opt-in external mode)."""
+
+    def connect(self, base_url: str, model: str, api_key: str | None) -> None:
+        """Remember where to send audio. Makes no request."""
         ...
 
 
@@ -52,6 +76,11 @@ ENGINES: Mapping[str, Callable[[], Engine]] = {
     "qwen3-asr": lambda: importlib.import_module("hagig.engines.qwen3_asr").Engine(),
     "mlx-whisper": lambda: importlib.import_module(
         "hagig.engines.mlx_whisper"
+    ).Engine(),
+}
+REMOTE_ENGINES: Mapping[str, Callable[[], RemoteEngine]] = {
+    "openai-compatible": lambda: importlib.import_module(
+        "hagig.engines.openai_compatible"
     ).Engine(),
 }
 
@@ -78,11 +107,11 @@ class _Pipe:
             raise ProtocolError()
         return kind, payload
 
-    def read_message(self, message_type: str) -> dict[str, Any] | None:
+    def read_message(self, *types: str) -> dict[str, Any] | None:
         read = self.read_frame(frozenset({KIND_JSON}))
         if read is None:
             return None
-        return decode_message(read[1], expected=frozenset({message_type}))
+        return decode_message(read[1], expected=frozenset(types))
 
     def send(self, message: dict[str, Any]) -> None:
         self._out.write(message_frame(message))
@@ -94,6 +123,7 @@ def run(
     stdout: BinaryIO,
     engines: Mapping[str, Callable[[], Engine]],
     verify: Callable[[Path], None] = verify_installation,
+    remote_engines: Mapping[str, Callable[[], RemoteEngine]] = REMOTE_ENGINES,
 ) -> int:
     """Serve one worker lifetime. Returns the exit status.
 
@@ -103,7 +133,7 @@ def run(
     stdout.write(READY_LINE)
     stdout.flush()
     try:
-        return _serve(_Pipe(stdin, stdout), engines, verify)
+        return _serve(_Pipe(stdin, stdout), engines, verify, remote_engines)
     except ProtocolError:
         return 1
 
@@ -112,8 +142,9 @@ def _serve(
     pipe: _Pipe,
     engines: Mapping[str, Callable[[], Engine]],
     verify: Callable[[Path], None],
+    remote_engines: Mapping[str, Callable[[], RemoteEngine]],
 ) -> int:
-    load = pipe.read_message("load")
+    load = pipe.read_message("load", "load_remote")
     if load is None:
         return 0
     generation = load["generation"]
@@ -129,13 +160,22 @@ def _serve(
         )
         return 1
 
-    if load["version"] != PROTOCOL_VERSION or load["engine"] not in engines:
+    remote = load["type"] == "load_remote"
+    table: Mapping[str, object] = remote_engines if remote else engines
+    if load["version"] != PROTOCOL_VERSION or load["engine"] not in table:
         return fail("worker_failed", None)
     code = None
+    engine: Transcriber
     try:
-        verify(Path(load["model_dir"]))
-        engine = engines[load["engine"]]()
-        engine.load(Path(load["model_dir"]))
+        if remote:
+            remote_engine = remote_engines[load["engine"]]()
+            remote_engine.connect(load["base_url"], load["model"], load["api_key"])
+            engine = remote_engine
+        else:
+            verify(Path(load["model_dir"]))
+            local_engine = engines[load["engine"]]()
+            local_engine.load(Path(load["model_dir"]))
+            engine = local_engine
     except ModelError as error:
         code = error.code if error.code in LOAD_CODES else "worker_failed"
     except Exception:
@@ -158,11 +198,16 @@ def _serve(
         if read is None or len(read[1]) != request["sample_count"] * 4:
             return fail("worker_failed", request_id)
         audio = np.frombuffer(read[1], dtype="<f4")
+        failure = None
         try:
             text = engine.transcribe(audio, vocabulary)
             text.encode()
+        except EngineError as error:
+            failure = error.code if error.code in EXTERNAL_CODES else "worker_failed"
         except Exception:
-            return fail("worker_failed", request_id)
+            failure = "worker_failed"
+        if failure is not None:
+            return fail(failure, request_id)
         result = {
             "type": "result",
             "generation": generation,

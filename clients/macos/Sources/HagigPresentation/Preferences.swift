@@ -37,7 +37,8 @@ public struct ModelEntry: Equatable, Identifiable, Sendable, Decodable {
 
 /// The settings file as the backend reads it (`hagig settings show`).
 public struct StoredSettings: Equatable, Sendable, Codable {
-    public var modelId: String
+    /// The local model; nil in external mode when none is chosen.
+    public var modelId: String?
     public var editorMode: String
     public var networkIsolation: String
     public var vocabulary: [String]
@@ -47,26 +48,42 @@ public struct StoredSettings: Equatable, Sendable, Codable {
     /// Review's Copy all and Dismiss (`ReviewShortcuts`).
     public var copyShortcut: String
     public var dismissShortcut: String
+    /// `local` (the default) or `external`, the explicit opt-in to upload audio.
+    public var transcriptionMode: String
+    /// `openai`, `openrouter` or `custom`.
+    public var provider: String
+    /// Custom only; the presets fix their own.
+    public var baseUrl: String?
+    /// The provider's model; nil uses the preset's default.
+    public var externalModel: String?
+    /// Vocabulary leaves the Mac only when this is also on.
+    public var sendVocabulary: Bool
 
-    public init(modelId: String, editorMode: String = "standard", networkIsolation: String = "required",
+    public var external: Bool { transcriptionMode == "external" }
+
+    public init(modelId: String?, editorMode: String = "standard", networkIsolation: String = "required",
                 vocabulary: [String] = [], recordShortcut: String = Shortcut.defaultRecord,
                 cancelShortcut: String = Shortcut.defaultCancel, copyShortcut: String = Shortcut.defaultCopy,
-                dismissShortcut: String = Shortcut.defaultDismiss) {
+                dismissShortcut: String = Shortcut.defaultDismiss, transcriptionMode: String = "local",
+                provider: String = "openai", baseUrl: String? = nil, externalModel: String? = nil,
+                sendVocabulary: Bool = false) {
         self.modelId = modelId; self.editorMode = editorMode
         self.networkIsolation = networkIsolation; self.vocabulary = vocabulary
         self.recordShortcut = recordShortcut; self.cancelShortcut = cancelShortcut
         self.copyShortcut = copyShortcut; self.dismissShortcut = dismissShortcut
+        self.transcriptionMode = transcriptionMode; self.provider = provider
+        self.baseUrl = baseUrl; self.externalModel = externalModel; self.sendVocabulary = sendVocabulary
     }
 
     enum CodingKeys: String, CodingKey {
         case modelId, editorMode, networkIsolation, vocabulary, recordShortcut, cancelShortcut
-        case copyShortcut, dismissShortcut
+        case copyShortcut, dismissShortcut, transcriptionMode, provider, baseUrl, externalModel, sendVocabulary
     }
 
-    /// Shortcuts default when absent, as from a helper built before them.
+    /// Shortcuts and transcription default when absent, as from a helper built before them.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        modelId = try values.decode(String.self, forKey: .modelId)
+        modelId = try values.decodeIfPresent(String.self, forKey: .modelId)
         editorMode = try values.decode(String.self, forKey: .editorMode)
         networkIsolation = try values.decode(String.self, forKey: .networkIsolation)
         vocabulary = try values.decode([String].self, forKey: .vocabulary)
@@ -74,7 +91,38 @@ public struct StoredSettings: Equatable, Sendable, Codable {
         cancelShortcut = try values.decodeIfPresent(String.self, forKey: .cancelShortcut) ?? Shortcut.defaultCancel
         copyShortcut = try values.decodeIfPresent(String.self, forKey: .copyShortcut) ?? Shortcut.defaultCopy
         dismissShortcut = try values.decodeIfPresent(String.self, forKey: .dismissShortcut) ?? Shortcut.defaultDismiss
+        transcriptionMode = try values.decodeIfPresent(String.self, forKey: .transcriptionMode) ?? "local"
+        provider = try values.decodeIfPresent(String.self, forKey: .provider) ?? "openai"
+        baseUrl = try values.decodeIfPresent(String.self, forKey: .baseUrl)
+        externalModel = try values.decodeIfPresent(String.self, forKey: .externalModel)
+        sendVocabulary = try values.decodeIfPresent(Bool.self, forKey: .sendVocabulary) ?? false
     }
+
+    /// A missing `model_id` keeps the file's; a null `base_url` or
+    /// `external_model` clears it (`hagig settings set`).
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(modelId, forKey: .modelId)
+        try values.encode(editorMode, forKey: .editorMode)
+        try values.encode(networkIsolation, forKey: .networkIsolation)
+        try values.encode(vocabulary, forKey: .vocabulary)
+        try values.encode(recordShortcut, forKey: .recordShortcut)
+        try values.encode(cancelShortcut, forKey: .cancelShortcut)
+        try values.encode(copyShortcut, forKey: .copyShortcut)
+        try values.encode(dismissShortcut, forKey: .dismissShortcut)
+        try values.encode(transcriptionMode, forKey: .transcriptionMode)
+        try values.encode(provider, forKey: .provider)
+        try values.encode(baseUrl, forKey: .baseUrl)
+        try values.encode(externalModel, forKey: .externalModel)
+        try values.encode(sendVocabulary, forKey: .sendVocabulary)
+    }
+}
+
+/// A preset provider's fixed address and default model, as the backend reports them.
+public struct ProviderPreset: Equatable, Sendable, Decodable {
+    public let baseUrl: String
+    public let model: String
+    public init(baseUrl: String, model: String) { self.baseUrl = baseUrl; self.model = model }
 }
 
 /// Everything set up from the popover: the model registry with one explicit
@@ -138,6 +186,15 @@ public final class Preferences: ObservableObject {
     /// The logs folder as the backend computes it (`settings show`'s
     /// `logs_dir`); nil until read, or from a helper built before logs.
     @Published public private(set) var logsDir: String?
+    /// Whether an API key is saved for each provider; never the key itself.
+    @Published public private(set) var apiKeys: [String: Bool] = [:]
+    /// The engines this build carries; nil from a helper built before builds
+    /// could leave engines out, which carries them all.
+    @Published public private(set) var engines: [String]?
+    @Published public private(set) var presets: [String: ProviderPreset] = [:]
+    /// A key being saved or removed, and the last such failure's code.
+    @Published public private(set) var changingKey = false
+    @Published public private(set) var keyFailure: String?
     private let run: HelperRun?
     private let log: AppLog
     private var installTask: Task<Void, Never>?
@@ -191,6 +248,9 @@ public final class Preferences: ObservableObject {
             let exists: Bool
             let settings: StoredSettings?
             let logsDir: String?
+            let apiKeys: [String: Bool]?
+            let engines: [String]?
+            let presets: [String: ProviderPreset]?
         }
         let output = Collected()
         let exit = await run(["settings", "show"], nil) { output.append($0) }
@@ -203,7 +263,42 @@ public final class Preferences: ObservableObject {
         // Published before the revision, so observers learn where to log first.
         if let logsDir = shown.logsDir, logsDir != self.logsDir { self.logsDir = logsDir }
         settings = shown.settings
+        apiKeys = shown.apiKeys ?? [:]
+        engines = shown.engines
+        presets = shown.presets ?? [:]
         settingsRevision += 1
+    }
+
+    /// Whether this build can transcribe on this Mac, or through a provider.
+    public var hasLocalEngine: Bool { engines.map { $0.contains { $0 != Self.remoteEngine } } ?? true }
+    public var hasRemoteEngine: Bool { engines?.contains(Self.remoteEngine) ?? false }
+    static let remoteEngine = "openai-compatible"
+
+    /// Save `key` for `provider` in the Keychain through the helper, on stdin
+    /// so it never appears in a process list. The app keeps no copy.
+    public func setKey(_ key: String, provider: String) {
+        changeKey(["key", "set", provider], input: Data((key + "\n").utf8), event: .apiKeySaved)
+    }
+
+    public func removeKey(provider: String) {
+        changeKey(["key", "remove", provider], input: nil, event: .apiKeyRemoved)
+    }
+
+    private func changeKey(_ arguments: [String], input: Data?, event: AppEvent) {
+        guard let run, !changingKey else { return }
+        changingKey = true
+        keyFailure = nil
+        Task {
+            let exit = await run(arguments, input) { _ in }
+            changingKey = false
+            if exit.status == 0 {
+                log.record(event)
+            } else {
+                keyFailure = exit.error ?? "credential_write_failed"
+                log.record(.apiKeyChangeFailed, AppLogFields(code: keyFailure))
+            }
+            await readSettings()
+        }
     }
 
     /// Write every setting through the backend, which validates them as the
@@ -363,10 +458,15 @@ public final class Preferences: ObservableObject {
     }
 
     /// Fixed states for the render harness; never used by the shell.
-    public func preview(page: Page, models: [ModelEntry], configured: String?, pending: String? = nil,
+    public func preview(page: Page?, models: [ModelEntry], configured: String?, pending: String? = nil,
                         download: Download? = nil, failure: Failure? = nil,
-                        settings: StoredSettings? = nil, settingsPath: String? = nil, logsDir: String? = nil) {
+                        settings: StoredSettings? = nil, settingsPath: String? = nil, logsDir: String? = nil,
+                        apiKeys: [String: Bool] = [:], engines: [String]? = nil,
+                        presets: [String: ProviderPreset] = [:]) {
         self.page = page
+        self.apiKeys = apiKeys
+        self.engines = engines
+        self.presets = presets
         self.logsDir = logsDir
         listing = .idle
         self.settings = settings
@@ -400,6 +500,9 @@ public final class Preferences: ObservableObject {
             return "The settings file could not be read. Open Settings to replace it."
         case "model_missing": return "Download this model first."
         case "busy": return "A dictation is in progress. Try again when it ends."
+        case "api_key_invalid": return "That does not look like an API key."
+        case "credential_unavailable", "credential_write_failed":
+            return "The Keychain could not be changed."
         default: return "The install did not complete."
         }
     }

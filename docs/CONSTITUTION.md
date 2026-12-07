@@ -12,6 +12,9 @@ them.
 Normal transcription must work offline, without telemetry, audio or transcript
 uploads, or automatic recovery downloads. Model downloads require an explicit user
 action. A missing or corrupt model must not silently trigger a download.
+An external transcription mode may exist only as an explicit, non-default user
+choice that is visibly indicated while active and never selected or fallen back
+to automatically (see the 2026-12-07 amendment).
 
 ## 2. No application-maintained content history
 
@@ -115,6 +118,12 @@ removed Rust's single-binary advantage; and the owner's tooling and conventions
 are Python. Process separation, required-by-default isolation (section 5), the
 privacy adoption gate (section 6) and all other principles are unchanged. This
 records a decision, not evidence that the Python implementation satisfies them.
+
+Amended 2026-12-07: the owner accepted an explicit, non-default external
+transcription mode. Local remains the default; selecting external is never
+automatic, is visibly indicated, sends audio (and vocabulary only when
+separately enabled) to the configured provider from a dedicated process, and
+never falls back. Local-mode isolation is unchanged.
 
 Implementation plans and reviews must identify relevant principles and the
 evidence needed to check them. Document unverified behavior and platform-testing

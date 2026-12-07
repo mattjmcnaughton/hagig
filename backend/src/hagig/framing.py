@@ -31,6 +31,16 @@ _LENGTHS = {KIND_JSON: (1, MAX_JSON_BYTES), KIND_PCM: (4, MAX_AUDIO_BYTES)}
 
 # The worker's `load` error codes; anything else is `worker_failed`.
 LOAD_CODES = frozenset({"model_missing", "model_invalid"})
+# What an external engine's `transcribe` may report; anything else is
+# `worker_failed`.
+EXTERNAL_CODES = frozenset(
+    {
+        "external_unreachable",
+        "external_unauthorized",
+        "external_rejected",
+        "external_failed",
+    }
+)
 
 # Set in the worker's launch environment and again in the worker before any
 # engine import (TDD section 2).
@@ -40,6 +50,14 @@ OFFLINE_ENV = {
     "HF_HUB_DISABLE_TELEMETRY": "1",
     "DO_NOT_TRACK": "1",
 }
+
+
+class EngineError(Exception):
+    """An engine failure with a stable code (EXTERNAL_CODES). Content-free."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 class ProtocolError(Exception):
@@ -88,6 +106,19 @@ _SCHEMAS: dict[str, dict[str, _Check]] = {
         "generation": _positive,
         "engine": lambda v: isinstance(v, str),
         "model_dir": lambda v: isinstance(v, str) and v.startswith("/"),
+        "vocabulary": _string_list,
+    },
+    # External mode: the remote worker's only configuration. `api_key` is the
+    # provider's key (None for a keyless custom server); it travels only here.
+    "load_remote": {
+        "version": is_int,
+        "generation": _positive,
+        "engine": lambda v: isinstance(v, str),
+        "base_url": lambda v: (
+            isinstance(v, str) and v.startswith(("https://", "http://"))
+        ),
+        "model": lambda v: isinstance(v, str) and v != "",
+        "api_key": lambda v: v is None or isinstance(v, str),
         "vocabulary": _string_list,
     },
     "loaded": {"generation": _positive},

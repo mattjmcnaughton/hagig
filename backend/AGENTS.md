@@ -38,7 +38,14 @@ The app bundle (#48), which syncs both engine extras, is described in
 - `manifest.py` and `manifests/<alias>.json`: the tracked model manifests.
   `models.py` (stdlib only; the worker imports it): installation layout,
   install record and the load-time checks. `installer.py`: `hagig model
-  install`, the only network code.
+  install`, the only network code in local mode.
+- External mode (opt-in, 2026-12-07): `engines/openai_compatible.py` is the
+  only code that sends audio off the machine, imported only by a remote worker
+  that the supervisor launches without `sandbox-exec` (`_start_remote`).
+  `credentials.py` keeps API keys in the login Keychain through
+  `/usr/bin/security` (key on stdin/stdout only). `build.py` reads the
+  bundle's `hagig/build.json` engine list. Never import torch, transformers or
+  MLX from these; a remote build has none.
 - `client.py`: the CLI's httpx client (`trust_env=False`), one method per
   endpoint, each classifying its response into a PROTOCOL.md outcome. `cli.py`:
   commands, including `model install`.
@@ -675,3 +682,18 @@ physical-Mac evidence separate. A workflow file is not evidence that a job ran.
   then failed on a `measure.py` bug (fixed later), so the AC8/AC9 table was
   rebuilt from that run's `measurements.jsonl`. Hosted VM, not physical-Mac
   evidence; later heads: see the branch's runs.
+- 2026-12-07, opt-in external transcription. Linux orb (CPython 3.12.14, uv
+  0.12.9): the backend gate passed, with the fake OpenAI-compatible provider
+  covering every external code; `tests/live/test_openrouter.py` passed 4/4
+  once with a temporary $1-limit key (since revoked): real CLI, server and
+  remote worker transcribed `speech.wav` through OpenRouter, only the worker
+  held a TCP socket, and the key was in no argv, environment, log or config.
+  Amp Mac satellite (macOS 27.2 arm64 VM, Xcode 27.2): `just build` (1.5 GB)
+  and `just build-remote` (157 MB, no torch/transformers/MLX) both passed
+  `smoke-bundle.sh` from outside the checkout; `hagig key set|remove` round
+  tripped through the real `security` into a test keychain; the remote
+  bundle's `hagig transcribe` returned OpenRouter's transcript, with only the
+  `hagig.worker` process holding a TCP socket; a refused key and an
+  unreachable address gave `external_unauthorized` and
+  `external_unreachable`, and local mode in the remote build gave
+  `engine_not_installed`. Hosted VM, not physical-Mac evidence.

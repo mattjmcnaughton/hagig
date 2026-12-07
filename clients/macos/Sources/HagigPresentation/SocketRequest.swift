@@ -13,6 +13,8 @@ struct Admission: Equatable {
     let editorMode: EditorMode
     let modelID: String
     var language = "en"
+    /// The external provider, or nil when this Mac transcribes.
+    var provider: String?
 }
 
 /// A request outcome other than text (backend/PROTOCOL.md, Client rules). `code`
@@ -36,6 +38,10 @@ struct BackendFailure: Error, Equatable {
         case "invalid_audio": return .microphoneUnavailable
         case "configuration": return .configuration
         case "isolation_unavailable": return .isolationUnavailable
+        case "engine_not_installed": return .engineNotInstalled
+        case "credential_unavailable", "external_unauthorized": return .externalKey
+        case "external_unreachable": return .externalUnreachable
+        case "external_rejected", "external_failed": return .externalFailed
         default: return .serverUnavailable // incompatible_api, server_stopping, cancelled, generic...
         }
     }
@@ -52,6 +58,8 @@ final class SocketRequest: DictationRequest {
         "busy": [409], "cancelled": [409], "model_missing": [503], "model_invalid": [503],
         "isolation_unavailable": [503], "server_stopping": [503], "worker_failed": [500],
         "result_too_large": [500], "deadline_exceeded": [504],
+        "engine_not_installed": [503], "credential_unavailable": [503], "external_unreachable": [503],
+        "external_unauthorized": [502], "external_rejected": [502], "external_failed": [502],
     ]
     /// Startup/connect and every exchange other than the upload.
     private nonisolated static let exchangeBound: Duration = .seconds(5)
@@ -123,7 +131,8 @@ final class SocketRequest: DictationRequest {
         let body = self.body, ended = bodyEnded, wait = resultWait
         upload = Task { try await Self.upload(socket, admitted.request_id, body, ended: ended, wait: wait) }
         return Admission(editorMode: status.settings.editor_mode, modelID: status.settings.model_id,
-                         language: status.settings.language)
+                         language: status.settings.language,
+                         provider: status.transcription?.mode == "external" ? status.transcription?.provider : nil)
     }
 
     func finish() {
@@ -400,6 +409,9 @@ final class SocketRequest: DictationRequest {
         let audio: Audio
         let limits: Limits
         let deadlines: Deadlines
+        /// Additive: absent from a server built before external mode, which is local.
+        struct Transcription: Decodable { let mode: String; let provider: String? }
+        let transcription: Transcription?
     }
 
     private struct Admitted: Decodable { let request_id: String; let config_generation: String; let model_id: String }

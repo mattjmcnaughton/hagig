@@ -300,3 +300,107 @@ def test_pcm_frame_must_follow_transcribe_with_valid_length():
 def test_eof_before_load_exits_cleanly():
     status, out = serve(b"", {"e": Recorder})
     assert (status, out.getvalue()) == (0, READY)
+
+
+# The remote worker: same loop and frames, configured by `load_remote`.
+
+
+def load_remote(generation=1, **overrides):
+    fields = {
+        "type": "load_remote",
+        "version": 1,
+        "generation": generation,
+        "engine": "remote",
+        "base_url": "https://stt.example/v1",
+        "model": "m",
+        "api_key": "sk-test",
+        "vocabulary": ["Hagig"],
+    }
+    fields.update(overrides)
+    return msg(**fields)
+
+
+class RemoteRecorder(Recorder):
+    def __init__(self, failure=None):
+        super().__init__()
+        self.failure = failure
+        self.connected = None
+
+    def connect(self, base_url, model, api_key):
+        self.connected = (base_url, model, api_key)
+
+    def transcribe(self, audio, vocabulary):
+        if self.failure is not None:
+            raise self.failure
+        return super().transcribe(audio, vocabulary)
+
+
+def serve_remote(stdin_bytes, remote, local=None):
+    out = io.BytesIO()
+
+    def never_verify(model_dir):
+        raise AssertionError("a remote worker never touches model files")
+
+    status = run(
+        io.BytesIO(stdin_bytes),
+        out,
+        local or {},
+        never_verify,
+        remote_engines={"remote": lambda: remote},
+    )
+    return status, out
+
+
+def test_load_remote_connects_without_any_local_engine_and_transcribes():
+    remote = RemoteRecorder()
+
+    def local():
+        raise AssertionError("local engine constructed in a remote worker")
+
+    status, out = serve_remote(load_remote() + transcribe(PCM), remote, {"e": local})
+    assert status == 0
+    assert remote.connected == ("https://stt.example/v1", "m", "sk-test")
+    assert remote.calls == [(PCM, "<f4", ("Hagig",))]
+    assert [frame["type"] for _, frame in replies(out)] == ["loaded", "result"]
+
+
+def test_local_engine_names_are_not_remote_engines():
+    # `load_remote` selects only from the remote table, and `load` only local.
+    status, out = serve_remote(
+        load_remote(engine="e"), RemoteRecorder(), {"e": Recorder}
+    )
+    assert (status, replies(out)[0][1]["code"]) == (1, "worker_failed")
+    status, out = serve(load(engine="remote"), {"e": Recorder})
+    assert (status, replies(out)[0][1]["code"]) == (1, "worker_failed")
+
+
+@pytest.mark.parametrize(
+    ("raised", "code"),
+    [
+        ("external_unreachable", "external_unreachable"),
+        ("external_unauthorized", "external_unauthorized"),
+        ("external_rejected", "external_rejected"),
+        ("external_failed", "external_failed"),
+        ("model_missing", "worker_failed"),
+    ],
+)
+def test_engine_errors_pass_only_external_codes(raised, code):
+    from hagig.framing import EngineError
+
+    status, out = serve_remote(
+        load_remote() + transcribe(PCM), RemoteRecorder(EngineError(raised))
+    )
+    assert status == 1
+    assert replies(out)[-1][1] == {
+        "type": "error",
+        "generation": 1,
+        "request_id": "r-1",
+        "code": code,
+    }
+
+
+def test_load_remote_requires_an_http_base_url():
+    status, out = serve_remote(load_remote(base_url="file:///etc"), RemoteRecorder())
+    # A malformed first message exits without replying.
+    assert status == 1
+    assert out.getvalue() == READY

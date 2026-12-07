@@ -5,22 +5,37 @@
 set -euo pipefail
 
 usage() {
-    echo 'Usage: bash clients/macos/bundle.sh build|run'
+    echo 'Usage: bash clients/macos/bundle.sh build|run [full|local|remote]'
     echo 'Build a new local Hagig.app; run also opens it. Never replaces an existing bundle.'
+    echo 'full (default): local models and opt-in external transcription; local is the default.'
+    echo 'local: local models only, no external mode. remote: external transcription only,'
+    echo 'without PyTorch, transformers or MLX (no local models).'
     echo 'Needs Xcode 16.4 or 27.2 and uv. Installs no model; model install is a separate explicit step.'
 }
 if [ "$#" -eq 1 ] && [ "$1" = --help ]; then usage; exit 0; fi
-if [ "$#" -ne 1 ]; then usage >&2; exit 2; fi
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then usage >&2; exit 2; fi
 case "$1" in build|run) ;; *) usage >&2; exit 2 ;; esac
 action=$1
+mode=${2:-full}
+# What each mode carries: hagig/build.json lists the engines (backend/src/hagig/build.py).
+case "$mode" in
+    full) extras=(--extra qwen3-asr --extra mlx-whisper)
+          engines='["mlx-whisper", "openai-compatible", "qwen3-asr"]' ;;
+    local) extras=(--extra qwen3-asr --extra mlx-whisper)
+           engines='["mlx-whisper", "qwen3-asr"]' ;;
+    remote) extras=()
+            engines='["openai-compatible"]' ;;
+    *) usage >&2; exit 2 ;;
+esac
 mac=$(cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(cd -- "$mac/../.." && pwd -P)
 output="$mac/.build/Hagig.app"
 
 # The one place that chooses the bundled environment: the frozen lock, runtime
-# dependencies plus both inference engines (#47's extras; mlx-whisper is empty
-# off Apple Silicon), a uv-managed (python-build-standalone) interpreter, and the
-# project installed as a wheel rather than an editable link to this checkout.
+# dependencies plus, except in remote mode, both inference engines (#47's
+# extras; mlx-whisper is empty off Apple Silicon), a uv-managed
+# (python-build-standalone) interpreter, and the project installed as a wheel
+# rather than an editable link to this checkout.
 # The variable, not --managed-python, which uv refuses beside an inherited one.
 # uv rebuilds a cached wheel of a local project only when its pyproject.toml
 # changes, so the project is refreshed explicitly: otherwise a rebuild after
@@ -28,7 +43,7 @@ output="$mac/.build/Hagig.app"
 sync_backend() {
     (cd -- "$root/backend" && UV_PROJECT_ENVIRONMENT="$1" UV_PYTHON_PREFERENCE=only-managed \
         uv sync --frozen --no-dev --no-editable --refresh-package hagig \
-        --extra qwen3-asr --extra mlx-whisper)
+        ${extras[@]+"${extras[@]}"})
 }
 
 fail() { echo "$*" >&2; exit 1; }
@@ -126,6 +141,8 @@ same_files() {
 }
 same_files "$package" "$site/hagig"
 same_files "$site/hagig" "$package"
+# Not in the checkout (which carries every engine): this bundle's build mode.
+printf '{"mode": "%s", "engines": %s}\n' "$mode" "$engines" > "$site/hagig/build.json"
 interpreter="$python/bin/python$version"
 # Precompile everything so no process writes __pycache__ into the signed bundle.
 # Unchecked hashes stay valid however the copy changes file times. Strip the
@@ -139,6 +156,13 @@ from hagig.launcher import SEATBELT_PROFILE
 assert SEATBELT_PROFILE.is_file(), "Seatbelt profile missing from the environment"
 manifests = {p.name for p in (files("hagig") / "manifests").iterdir() if p.name.endswith(".json")}
 assert manifests == {"qwen3-asr-0.6b.json", "qwen3-asr-1.7b.json", "whisper-large-v3-turbo.json"}, manifests'
+# A remote build must not carry the local inference stacks at all.
+"$interpreter" -I -c 'import importlib.util, sys
+from hagig.build import included_engines
+mode, want = sys.argv[1], set(sys.argv[2].split())
+assert included_engines() == want, included_engines()
+stacks = [n for n in ("torch", "transformers", "mlx", "mlx_whisper") if importlib.util.find_spec(n)]
+assert (stacks == []) == (mode == "remote"), stacks' "$mode" "$(printf '%s' "$engines" | tr -d '[]",')"
 
 helper="$app/Contents/Helpers/hagig"
 cat > "$helper" <<'HELPER'
@@ -191,5 +215,5 @@ codesign --verify --deep --strict "$app"
 # mkdir is exclusive: even a newly appeared output must not be overwritten/nested.
 mkdir "$output"
 mv "$app/Contents" "$output/Contents"
-echo "Built experimental bundle (not adoption/physical-Mac acceptance): $output"
+echo "Built experimental $mode bundle (not adoption/physical-Mac acceptance): $output"
 if [ "$action" = run ]; then open "$output"; fi

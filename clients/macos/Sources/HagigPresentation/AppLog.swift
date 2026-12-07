@@ -38,11 +38,16 @@ public enum AppEvent: String, CaseIterable, Sendable {
     case modelDownloadStarted = "model_download_started"
     case modelDownloadFinished = "model_download_finished"
     case modelDownloadFailed = "model_download_failed"
+    /// Never the key, the provider's reply or which provider.
+    case apiKeySaved = "api_key_saved"
+    case apiKeyRemoved = "api_key_removed"
+    /// `code`: the helper's stable code.
+    case apiKeyChangeFailed = "api_key_change_failed"
 
     var level: String {
         switch self {
         case .shortcutRegistrationFailed, .dictationFailed, .reviewCopyFailed, .loginItemFailed,
-             .settingsSaveFailed, .modelDownloadFailed: return "warning"
+             .settingsSaveFailed, .modelDownloadFailed, .apiKeyChangeFailed: return "warning"
         default: return "info"
         }
     }

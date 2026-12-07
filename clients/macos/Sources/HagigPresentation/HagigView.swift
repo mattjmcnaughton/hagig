@@ -27,6 +27,16 @@ public struct PanelShortcuts: Equatable {
     public init(record: String, cancel: String) { self.record = record; self.cancel = cancel }
 }
 
+/// A provider's name for display; the backend owns the list.
+func providerName(_ provider: String) -> String {
+    switch provider {
+    case "openai": return "OpenAI"
+    case "openrouter": return "OpenRouter"
+    case "custom": return "Custom"
+    default: return provider
+    }
+}
+
 /// Display names for the tracked manifest aliases (`backend/src/hagig/manifests`),
 /// which own the IDs. An alias this build does not know is shown as it is.
 func modelDisplayName(_ id: String) -> String {
@@ -116,6 +126,12 @@ public struct HagigView: View {
         }
     }
 
+    /// During a request, the server's answer; otherwise the settings file's.
+    private var externalProvider: String? {
+        if idle, let settings = preferences?.settings { return settings.external ? settings.provider : nil }
+        return presentation.provider
+    }
+
     /// Setup pages replace dictation only outside a request.
     private var idle: Bool {
         ![.awaitingAdmission, .recording, .transcribing, .fallback].contains(presentation.stage)
@@ -124,14 +140,24 @@ public struct HagigView: View {
     private func surface(page: Preferences.Page?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("Hagig").font(.system(size: 13, weight: .semibold))
-                Spacer()
-                if let model = presentation.modelID {
-                    Text(modelDisplayName(model)).font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    if let language = presentation.language,
-                       let name = Locale(identifier: "en").localizedString(forLanguageCode: language) {
-                        Text(name).font(.system(size: 11)).foregroundStyle(.tertiary)
+                Text("Hagig").font(.system(size: 13, weight: .semibold)).fixedSize()
+                if let provider = externalProvider {
+                    // Replaces the model name: the badge must never be squeezed out.
+                    Label("External · \(providerName(provider))", systemImage: "cloud")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(.orange)
+                        .lineLimit(1).fixedSize()
+                        .help("Transcription uses \(presentation.modelID.map { "\($0) through " } ?? "")an external API: audio leaves this Mac.")
+                        .accessibilityLabel("External transcription through \(providerName(provider)); audio leaves this Mac")
+                    Spacer()
+                } else {
+                    Spacer()
+                    if let model = presentation.modelID {
+                        Text(modelDisplayName(model)).font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                        if let language = presentation.language,
+                           let name = Locale(identifier: "en").localizedString(forLanguageCode: language) {
+                            Text(name).font(.system(size: 11)).foregroundStyle(.tertiary)
+                        }
                     }
                 }
                 if let preferences, page == nil, idle {
@@ -306,6 +332,10 @@ public struct HagigView: View {
                     action("Download a model…", systemImage: "square.and.arrow.down") { preferences.open(.models) }
                 } else if let command = setup.installCommand(modelID: presentation.modelID) {
                     Snippet(label: "Run once in Terminal", text: command, copy: copy)
+                }
+            case .engineNotInstalled, .externalKey, .externalUnreachable, .externalFailed:
+                if let preferences {
+                    action("Open Settings", systemImage: "gearshape") { preferences.open(.settings) }
                 }
             case .microphonePermission:
                 action("Open Microphone Settings") {

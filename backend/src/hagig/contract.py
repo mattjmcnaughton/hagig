@@ -39,6 +39,14 @@ ERROR_STATUSES: dict[str, tuple[int, ...]] = {
     "worker_failed": (500,),
     "result_too_large": (500,),
     "deadline_exceeded": (504,),
+    # External transcription (opt-in). Never answered in local mode, and
+    # never followed by a local fallback or a download.
+    "engine_not_installed": (503,),
+    "credential_unavailable": (503,),
+    "external_unreachable": (503,),
+    "external_unauthorized": (502,),
+    "external_rejected": (502,),
+    "external_failed": (502,),
 }
 
 

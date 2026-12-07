@@ -18,15 +18,17 @@ import contextlib
 import os
 import signal
 from asyncio.subprocess import PIPE, Process
-from collections.abc import Generator, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Generator, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import structlog
 
+from hagig.build import LOCAL_ENGINES, REMOTE_ENGINE, included_engines
 from hagig.config import NetworkIsolation
 from hagig.framing import (
+    EXTERNAL_CODES,
     HEADER,
     KIND_JSON,
     KIND_PCM,
@@ -44,7 +46,7 @@ from hagig.models import ModelError, installed_model, model_present
 
 log = structlog.get_logger()
 
-_TRANSCRIBE_CODES = frozenset({"result_too_large"})
+_TRANSCRIBE_CODES = frozenset({"result_too_large"}) | EXTERNAL_CODES
 _POLL_SECONDS = 0.01
 
 
@@ -57,6 +59,18 @@ class WorkerError(Exception):
 
 
 @dataclass(frozen=True)
+class RemoteSettings:
+    """External mode: where the remote worker sends audio (opt-in)."""
+
+    provider: str
+    base_url: str
+    model: str
+    # Reads the provider's key at each worker launch (`Keychain.read`), so a
+    # replaced key takes effect without a restart. Never stored here.
+    read_key: Callable[[str], str | None]
+
+
+@dataclass(frozen=True)
 class WorkerSettings:
     """Everything the supervisor needs, frozen at server startup."""
 
@@ -65,11 +79,16 @@ class WorkerSettings:
     # The worker's whole environment (`launcher.worker_env`), not the server's.
     env: Mapping[str, str]
     models_root: Path
-    # The configured model's tracked manifest (`hagig.manifest.load_manifest`).
-    manifest: Manifest
+    # The configured model's tracked manifest (`hagig.manifest.load_manifest`);
+    # None in external mode, which has no local model.
+    manifest: Manifest | None
     vocabulary: tuple[str, ...]
     # Each step of the retirement escalation (TDD section 7).
     grace_seconds: float = 1.0
+    # Set in external mode only: launch the remote worker instead.
+    remote: RemoteSettings | None = None
+    # The engines this installation carries (`hagig.build`).
+    engines: frozenset[str] = field(default_factory=included_engines)
 
 
 @dataclass(eq=False)
@@ -158,6 +177,10 @@ class Supervisor:
 
     async def _start(self) -> _Worker:
         settings = self._settings
+        if settings.remote is not None:
+            return await self._start_remote(settings.remote)
+        if not settings.engines & LOCAL_ENGINES or settings.manifest is None:
+            raise WorkerError("engine_not_installed")
         # PROTOCOL.md order: missing, then isolation, then the cheap file
         # check (no hashing; the worker hashes every file at `load`).
         if not model_present(settings.models_root, settings.manifest.id):
@@ -172,6 +195,47 @@ class Supervisor:
             code = error.code
         if model_dir is None:
             raise WorkerError(code)
+        load = {
+            "type": "load",
+            "version": PROTOCOL_VERSION,
+            "engine": settings.manifest.engine,
+            "model_dir": str(model_dir),
+            "vocabulary": list(settings.vocabulary),
+        }
+        return await self._launch(argv, load, self._launch_failure)
+
+    async def _start_remote(self, remote: RemoteSettings) -> _Worker:
+        """External mode: no model, no Seatbelt profile, no fallback.
+
+        The remote worker needs the network, so it never runs under the
+        network-denying profile; local mode's isolation is untouched. The key
+        is read here and travels only in the `load_remote` frame.
+        """
+        if REMOTE_ENGINE not in self._settings.engines:
+            raise WorkerError("engine_not_installed")
+        key = remote.read_key(remote.provider)
+        if key is None and remote.provider != "custom":
+            raise WorkerError("credential_unavailable")
+        load = {
+            "type": "load_remote",
+            "version": PROTOCOL_VERSION,
+            "engine": REMOTE_ENGINE,
+            "base_url": remote.base_url,
+            "model": remote.model,
+            "api_key": key,
+            "vocabulary": list(self._settings.vocabulary),
+        }
+        del key
+        argv = list(self._settings.launcher.command)
+        return await self._launch(argv, load, lambda: "worker_failed")
+
+    async def _launch(
+        self,
+        argv: list[str],
+        load: dict[str, Any],
+        launch_failure: Callable[[], str],
+    ) -> _Worker:
+        settings = self._settings
         process = None
         with contextlib.suppress(OSError):
             process = await asyncio.create_subprocess_exec(
@@ -185,15 +249,18 @@ class Supervisor:
                 start_new_session=True,
             )
         if process is None:
-            raise WorkerError(self._launch_failure())
+            raise WorkerError(launch_failure())
         assert process.stdin is not None and process.stdout is not None
         self._generation += 1
         worker = _Worker(process, process.stdin, process.stdout, self._generation)
         self._worker = worker
-        log.info("worker_launched", mode=settings.mode, version=worker.generation)
+        mode = "external" if settings.remote is not None else settings.mode
+        log.info("worker_launched", mode=mode, version=worker.generation)
         launched = asyncio.get_running_loop().time()
         with self._retire_on_failure(worker):
-            await self._handshake(worker, model_dir)
+            await self._handshake(
+                worker, {**load, "generation": worker.generation}, launch_failure
+            )
         # Launch, ready line and `load`: the model's whole load time.
         loaded_ms = round((asyncio.get_running_loop().time() - launched) * 1000)
         log.info("worker_ready", version=worker.generation, duration_ms=loaded_ms)
@@ -205,7 +272,12 @@ class Supervisor:
             return "isolation_unavailable"
         return "worker_failed"
 
-    async def _handshake(self, worker: _Worker, model_dir: Path) -> None:
+    async def _handshake(
+        self,
+        worker: _Worker,
+        load_message: dict[str, Any],
+        launch_failure: Callable[[], str],
+    ) -> None:
         launched = True
         try:
             ready = await worker.stdout.readexactly(len(READY_LINE))
@@ -215,22 +287,12 @@ class Supervisor:
             launched = not READY_LINE.startswith(error.partial)
             ready = b""
         if not launched:
-            raise WorkerError(self._launch_failure())
+            raise WorkerError(launch_failure())
         if ready != READY_LINE:
             raise WorkerError("worker_failed")
-        settings = self._settings
         load = None
         with contextlib.suppress(ProtocolError):
-            load = message_frame(
-                {
-                    "type": "load",
-                    "version": PROTOCOL_VERSION,
-                    "generation": worker.generation,
-                    "engine": settings.manifest.engine,
-                    "model_dir": str(model_dir),
-                    "vocabulary": list(settings.vocabulary),
-                }
-            )
+            load = message_frame(load_message)
         if load is None:
             # Configuration caps keep `load` under the frame cap; fail closed.
             raise WorkerError("worker_failed")

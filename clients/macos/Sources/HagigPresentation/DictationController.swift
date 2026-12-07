@@ -84,7 +84,8 @@ public final class DictationController {
                 self.capture = capture
                 try capture.start()
                 guard presentation.admit(requestID: id, editorMode: admission.editorMode,
-                                         modelID: admission.modelID, language: admission.language) else {
+                                         modelID: admission.modelID, language: admission.language,
+                                         provider: admission.provider) else {
                     capture.stop(); request.cancel(); return
                 }
                 mark = .now

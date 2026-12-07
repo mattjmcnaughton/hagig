@@ -29,9 +29,12 @@ import httpx
 import typer
 from pydantic import ValidationError
 
+from hagig.build import LOCAL_ENGINES, REMOTE_ENGINE, included_engines
 from hagig.client import Client, Outcome, UnreachableError
 from hagig.config import (
     MAX_CONFIG_BYTES,
+    PROVIDER_BASE_URLS,
+    PROVIDER_DEFAULT_MODELS,
     Config,
     ConfigError,
     is_apple_silicon,
@@ -39,6 +42,7 @@ from hagig.config import (
     validation_issues,
 )
 from hagig.contract import EXCHANGE_SECONDS, encode_json
+from hagig.credentials import PROVIDERS, CredentialError, Keychain
 from hagig.installer import InstallError, install
 from hagig.manifest import (
     MODEL_IDS,
@@ -419,6 +423,9 @@ def model_install(manifest_id: str, json_lines: Annotated[bool, _JSON] = False) 
 
 def _preflight(manifest: Manifest) -> None:
     """What this machine needs before installing or using a model."""
+    # A remote-only build carries no local engine (`just build-remote`).
+    if manifest.engine not in included_engines():
+        raise InstallError("engine_not_installed")
     if manifest.apple_silicon_only and not is_apple_silicon():
         raise InstallError("model_unsupported_on_platform")
     # The converter runs in this interpreter; refuse before downloading.
@@ -550,7 +557,8 @@ def model_list(json_output: Annotated[bool, _JSON] = False) -> None:
 def _configured(path: Path) -> tuple[str | None, str | None]:
     """The settings file's model, or the stable code that stops it loading."""
     try:
-        return load_config(path).model.id, None
+        model = load_config(path).model
+        return (model.id if model is not None else None), None
     except ConfigError as error:
         failure = str(error)
     return None, (failure if os.path.lexists(path) else None)
@@ -569,12 +577,21 @@ _SETTING_KEYS = (
     "cancel_shortcut",
     "copy_shortcut",
     "dismiss_shortcut",
+    "transcription_mode",
+    "provider",
+    "base_url",
+    "external_model",
+    "send_vocabulary",
 )
+# May be null, which removes them (a preset's own URL and default model).
+_NULLABLE_KEYS = frozenset({"base_url", "external_model"})
+_BOOLEAN_KEYS = frozenset({"send_vocabulary"})
 
 
 def _settings_of(config: Config) -> dict[str, Any]:
+    transcription = config.transcription
     return {
-        "model_id": config.model.id,
+        "model_id": config.model.id if config.model is not None else None,
         "editor_mode": config.editor.mode,
         "network_isolation": config.inference.network_isolation,
         "vocabulary": list(config.vocabulary.terms),
@@ -582,6 +599,11 @@ def _settings_of(config: Config) -> dict[str, Any]:
         "cancel_shortcut": config.shortcuts.cancel,
         "copy_shortcut": config.shortcuts.copy_all,
         "dismiss_shortcut": config.shortcuts.dismiss,
+        "transcription_mode": transcription.mode,
+        "provider": transcription.provider,
+        "base_url": transcription.base_url,
+        "external_model": transcription.model,
+        "send_vocabulary": transcription.send_vocabulary,
     }
 
 
@@ -601,13 +623,18 @@ def settings_show() -> None:
     `path`, `exists`, `issue` (a stable code when the file does not load, else
     null), `settings` (`model_id`, `editor_mode`, `network_isolation`,
     `vocabulary` and the `record`, `cancel`, `copy` and `dismiss` `_shortcut`s,
-    with defaults filled in; null when the file does not load) and `logs_dir`,
-    the logs directory (computed, not created), so the app needs no path rules
-    of its own.
+    with defaults filled in, plus `transcription_mode`, `provider`,
+    `base_url`, `external_model` and `send_vocabulary`; null when the file does
+    not load), `logs_dir`, the logs directory (computed, not created), so the
+    app needs no path rules of its own, `api_keys`, whether a key is saved for
+    each provider (never the key), `engines`, the transcription engines
+    this build carries, and `presets`, each preset provider's fixed base URL
+    and default model, so the app keeps no provider list of its own.
     """
     path = _settings_path(os.environ)
     # Same base rules as the settings path, which has just been computed.
     logs = logs_dir(os.environ)
+    keychain = Keychain()
     config = None
     issue = None
     try:
@@ -623,6 +650,14 @@ def settings_show() -> None:
             "issue": issue if exists else None,
             "settings": _settings_of(config) if config is not None else None,
             "logs_dir": str(logs),
+            "api_keys": {
+                provider: keychain.present(provider) for provider in PROVIDERS
+            },
+            "engines": sorted(included_engines()),
+            "presets": {
+                name: {"base_url": url, "model": PROVIDER_DEFAULT_MODELS[name]}
+                for name, url in PROVIDER_BASE_URLS.items()
+            },
         }
     )
 
@@ -638,7 +673,9 @@ def settings_set(
 
     The object holds any of `model_id`, `editor_mode`, `network_isolation`,
     `vocabulary` (a list of strings), `record_shortcut`, `cancel_shortcut`,
-    `copy_shortcut` and `dismiss_shortcut`;
+    `copy_shortcut`, `dismiss_shortcut`, `transcription_mode`, `provider`,
+    `base_url` and `external_model` (null clears either) and `send_vocabulary`
+    (a boolean);
     missing keys keep their current values.
     Input travels on stdin so vocabulary never appears in a process list. The
     merged settings are validated exactly as the server will load them, then
@@ -662,8 +699,6 @@ def settings_set(
             if not replace:
                 _fail(f"config_unloadable: fix or replace {path}")
     merged = {**current, **changes}
-    if "model_id" not in merged:
-        _fail("config_invalid: model.id missing", EXIT_USAGE)
     document = _toml(merged)
     code = None
     try:
@@ -672,17 +707,34 @@ def settings_set(
             tomllib.loads(document.decode()),
             context={"apple_silicon": is_apple_silicon()},
         )
-        manifest = load_manifest(config.model.id)
-        installed_model(models_dir(env), manifest)
+        _require_engine(config)
+        if not config.external and config.model is not None:
+            manifest = load_manifest(config.model.id)
+            installed_model(models_dir(env), manifest)
     except ValidationError as error:
         code = str(ConfigError("config_invalid", validation_issues(error)))
-    except (ManifestError, ModelError, PathError) as error:
+    except (ManifestError, ModelError, PathError, InstallError) as error:
         code = str(error)
     if code is not None:
         _fail(code, EXIT_USAGE if code.startswith("config_invalid") else EXIT_FAILURE)
     if exists and current == _settings_of(config):
         typer.echo("unchanged")
         return
+    _while_idle(env, lambda: _write(path, document))
+    typer.echo("updated")
+
+
+def _require_engine(config: Config) -> None:
+    """Refuse a transcription mode this build does not carry."""
+    engines = included_engines()
+    needed = {REMOTE_ENGINE} if config.external else LOCAL_ENGINES
+    if not engines & needed:
+        raise InstallError("engine_not_installed")
+
+
+def _while_idle(env: Mapping[str, str], change: Any) -> None:
+    """Make `change` only while no request runs, then stop an idle server so
+    the next request starts one with it. A busy server refuses (exit 3)."""
     runtime, sock = _runtime(env)
     with Client(sock) as client:
         try:
@@ -693,10 +745,9 @@ def settings_set(
         _report(outcome)
     if outcome is not None and outcome.data["state"] != "idle":
         _fail("busy", EXIT_BUSY)
-    _write(path, document)
+    change()
     if outcome is not None:
         _stop_server(runtime, sock)
-    typer.echo("updated")
 
 
 def _read_changes() -> dict[str, Any]:
@@ -705,11 +756,20 @@ def _read_changes() -> dict[str, Any]:
     with contextlib.suppress(ValueError):
         changes = json.loads(raw) if len(raw) <= MAX_CONFIG_BYTES else None
     if isinstance(changes, dict) and set(changes) <= set(_SETTING_KEYS):
-        # Only strings reach the TOML writer; values are validated after.
+        # Only strings (and the listed booleans and nulls) reach the TOML
+        # writer; values are validated after.
         vocabulary = changes.get("vocabulary", [])
-        scalars = [v for k, v in changes.items() if k != "vocabulary"]
-        if isinstance(vocabulary, list) and all(
-            isinstance(text, str) for text in [*scalars, *vocabulary]
+
+        def allowed(key: str, item: Any) -> bool:
+            if key in _BOOLEAN_KEYS:
+                return isinstance(item, bool)
+            return isinstance(item, str) or (item is None and key in _NULLABLE_KEYS)
+
+        scalars_ok = all(allowed(k, v) for k, v in changes.items() if k != "vocabulary")
+        if (
+            scalars_ok
+            and isinstance(vocabulary, list)
+            and all(isinstance(text, str) for text in vocabulary)
         ):
             return changes
     _fail("settings_input_invalid", EXIT_USAGE)
@@ -726,9 +786,12 @@ def _toml(settings: dict[str, Any]) -> bytes:
     def value(item: Any) -> str:
         if isinstance(item, list):
             return "[" + ", ".join(value(term) for term in item) + "]"
+        # Booleans are `true`/`false` in both JSON and TOML.
         return json.dumps(item, ensure_ascii=False)
 
-    lines = [f"[model]\nid = {value(settings['model_id'])}"]
+    lines = []
+    if settings.get("model_id") is not None:
+        lines.append(f"[model]\nid = {value(settings['model_id'])}")
     if "editor_mode" in settings:
         lines.append(f"[editor]\nmode = {value(settings['editor_mode'])}")
     if "network_isolation" in settings:
@@ -744,6 +807,19 @@ def _toml(settings: dict[str, Any]) -> bytes:
     ]
     if shortcuts:
         lines.append("\n".join(["[shortcuts]", *shortcuts]))
+    transcription = [
+        f"{toml_name} = {value(settings[name])}"
+        for name, toml_name in (
+            ("transcription_mode", "mode"),
+            ("provider", "provider"),
+            ("base_url", "base_url"),
+            ("external_model", "model"),
+            ("send_vocabulary", "send_vocabulary"),
+        )
+        if settings.get(name) is not None
+    ]
+    if transcription:
+        lines.append("\n".join(["[transcription]", *transcription]))
     return ("\n\n".join(lines) + "\n").encode()
 
 
@@ -772,3 +848,53 @@ def _write(path: Path, document: bytes) -> None:
                 os.unlink(temporary)
     if code is not None:
         _fail(code)
+
+
+key_app = typer.Typer(no_args_is_help=True)
+app.add_typer(
+    key_app, name="key", help="Save or remove an external provider's API key."
+)
+
+
+def _provider(provider: str) -> str:
+    if provider not in PROVIDERS:
+        _fail("provider_invalid", EXIT_USAGE)
+    return provider
+
+
+@key_app.command("set")
+def key_set(provider: str) -> None:
+    """Save the API key for `provider` (openai, openrouter or custom).
+
+    The key is read from stdin (one line), never from an argument, and stored
+    in the macOS login Keychain. It is never printed, logged or written to the
+    settings file. An idle server is stopped so the next request uses it.
+    Prints `saved`. Exit 2 for an unknown provider or a malformed key.
+    """
+    _provider(provider)
+    raw = sys.stdin.buffer.read(4096)
+    key = raw.decode("ascii", "replace").strip()
+    keychain = Keychain()
+    code = None
+    try:
+        _while_idle(os.environ, lambda: keychain.write(provider, key))
+    except CredentialError as error:
+        code = error.code
+    if code is not None:
+        _fail(code, EXIT_USAGE if code == "api_key_invalid" else EXIT_FAILURE)
+    typer.echo("saved")
+
+
+@key_app.command("remove")
+def key_remove(provider: str) -> None:
+    """Delete the saved API key for `provider`. Prints `removed`."""
+    _provider(provider)
+    keychain = Keychain()
+    code = None
+    try:
+        _while_idle(os.environ, lambda: keychain.remove(provider))
+    except CredentialError as error:
+        code = error.code
+    if code is not None:
+        _fail(code)
+    typer.echo("removed")

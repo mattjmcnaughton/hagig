@@ -157,6 +157,13 @@ final class DictationTests: XCTestCase {
             (BackendFailure(code: "configuration", detail: "config_invalid: synthetic detail"),
              .configuration, "config_invalid: synthetic detail"),
             (BackendFailure(code: "isolation_unavailable"), .isolationUnavailable, nil),
+            // External mode never falls back: each provider failure is its own issue.
+            (BackendFailure(code: "engine_not_installed"), .engineNotInstalled, nil),
+            (BackendFailure(code: "credential_unavailable"), .externalKey, nil),
+            (BackendFailure(code: "external_unauthorized"), .externalKey, nil),
+            (BackendFailure(code: "external_unreachable"), .externalUnreachable, nil),
+            (BackendFailure(code: "external_rejected"), .externalFailed, nil),
+            (BackendFailure(code: "external_failed"), .externalFailed, nil),
         ]
         for (failure, issue, detail) in failures {
             let refused = ControlledRequest()

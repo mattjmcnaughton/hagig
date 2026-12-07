@@ -55,6 +55,12 @@ the owner's agreement, and update the
 | `worker_failed` | 500 | The worker crashed, exited, broke the pipe protocol or reported an engine failure |
 | `result_too_large` | 500 | The result does not fit the 64 KiB limit; it is never truncated |
 | `deadline_exceeded` | 504 | The reservation or computation deadline passed |
+| `engine_not_installed` | 503 | This build does not carry the engine the configured mode needs (`hagig/build.json`) |
+| `credential_unavailable` | 503 | External mode: no API key is saved for the provider, or the Keychain cannot be read |
+| `external_unreachable` | 503 | External mode: the provider could not be reached (DNS, connect, TLS or timeout) |
+| `external_unauthorized` | 502 | External mode: the provider refused the key (HTTP 401 or 403) |
+| `external_rejected` | 502 | External mode: the provider refused the request (any other 4xx, for example an unknown model or a rate limit) |
+| `external_failed` | 502 | External mode: the provider failed (5xx, a redirect, or a reply that is not a transcript) |
 
 Client-local codes, never sent by the server:
 
@@ -64,7 +70,8 @@ Client-local codes, never sent by the server:
   same code and message as the server's 504.
 
 Model errors never trigger a download or repair. `hagig model install` is the
-only network step.
+only network step in local mode. External errors never fall back to a local
+model, retry, or download anything; the client shows them and the user decides.
 
 ## Endpoints
 
@@ -93,7 +100,7 @@ No request body. Content-free: no audio, text, vocabulary, paths or PIDs.
 Checking status never starts a server, loads a model or touches model files.
 
 ```json
-{"api_version":1,"state":"idle","worker":"absent","network_isolation":"required","config_generation":"fixture-config-1","settings":{"editor_mode":"standard","model_id":"qwen3-asr-0.6b","language":"en"},"audio":{"encoding":"f32le","sample_rate_hz":16000,"channels":1},"limits":{"json_body_bytes":65536,"result_body_bytes":65536,"audio_bytes":19200000},"deadlines":{"upload_start_seconds":5,"reservation_seconds":330,"computation_seconds":120,"client_wait_seconds":125}}
+{"api_version":1,"state":"idle","worker":"absent","network_isolation":"required","config_generation":"fixture-config-1","settings":{"editor_mode":"standard","model_id":"qwen3-asr-0.6b","language":"en"},"transcription":{"mode":"local"},"audio":{"encoding":"f32le","sample_rate_hz":16000,"channels":1},"limits":{"json_body_bytes":65536,"result_body_bytes":65536,"audio_bytes":19200000},"deadlines":{"upload_start_seconds":5,"reservation_seconds":330,"computation_seconds":120,"client_wait_seconds":125}}
 ```
 
 - `api_version`: integer, `1` for this contract.
@@ -108,7 +115,14 @@ Checking status never starts a server, loads a model or touches model files.
   startup, with the request-ID syntax below. It is not a hash of the vocabulary.
 - `settings.editor_mode`: `standard` or `vim`. `settings.model_id`: the
   configured manifest alias, an opaque string to clients. `settings.language`:
-  a string, `en` for the alpha; there is no configuration key for it.
+  a string, `en` for the alpha; there is no configuration key for it. In
+  external mode `model_id` is the provider's model name (for example
+  `openai/whisper-large-v3-turbo`), so admission's `model_id` check is unchanged.
+- `transcription` (additive within v1): `{"mode":"local"}`, or
+  `{"mode":"external","provider":"openai"|"openrouter"|"custom"}` when
+  recordings are sent to a provider. Never the address, key or vocabulary.
+  Clients show external mode while it is active; a client that predates it
+  ignores the field, and its absence means local.
 - `audio`, `limits` and `deadlines`: the fixed v1 values shown, as integers
   (`encoding` a string). They describe this document's constants; a change to
   any of them is a new API version. Clients use this document's values.
@@ -332,6 +346,10 @@ prefixed with `/usr/bin/sandbox-exec -f <absolute path of seatbelt-v1.sb in the
 installed package>`. Launch hygiene (environment allowlist with the offline and
 telemetry settings, `close_fds`, working directory `/`) is in TDD §1–§2.
 
+In external mode the server launches a different worker: the same command
+without the `sandbox-exec` prefix (it needs the network), sends `load_remote`
+instead of `load`, and checks no model files. Local mode's launch is unchanged.
+
 Isolation fails closed, with no fallback to disabled mode:
 
 - In required mode on a platform without an implementation (always Linux), the
@@ -375,7 +393,16 @@ kind:u8 | length:u32 big-endian | payload[length]
 {"type":"transcribe","generation":1,"request_id":"fixture-request-1","sample_count":3}
 {"type":"result","generation":1,"request_id":"fixture-request-1","text":"Fixture."}
 {"type":"error","generation":1,"request_id":"fixture-request-1","code":"worker_failed"}
+{"type":"load_remote","version":1,"generation":1,"engine":"openai-compatible","base_url":"https://openrouter.ai/api/v1","model":"openai/whisper-large-v3-turbo","api_key":"<key>","vocabulary":[]}
 ```
+
+`load_remote` (external mode only) replaces `load`: `base_url` and `model` are
+the provider's, `api_key` the Keychain key (or `null` for a keyless custom
+server), and `vocabulary` the terms that may leave the machine, empty unless
+`send_vocabulary` is on. The key travels only in this frame, never in
+arguments, the environment or logs. The worker imports only `httpx`, replies
+`loaded`, and then answers each `transcribe` with one request to
+`<base_url>/audio/transcriptions`.
 
 1. The worker starts and writes the ready line.
 2. The server sends `load` once per worker process. `version` is 1; `engine` is
@@ -412,10 +439,14 @@ Worker error codes:
 | `model_invalid` | `load`: a file fails validation or the engine cannot load it | `503 model_invalid` |
 | `result_too_large` | `transcribe`: the `result` frame would exceed 65,536 bytes | `500 result_too_large` |
 | `worker_failed` | Engine failure, unsupported `version`, or a protocol violation the worker sees | `500 worker_failed` |
+| `external_unreachable`, `external_unauthorized`, `external_rejected`, `external_failed` | `transcribe` in external mode, as in the REST table | the same code and status |
 
 Any other code is treated as `worker_failed`.
 
-Before it launches a worker, the server checks, in order: that the configured
+Before it launches a worker, the server checks that this build carries the
+mode's engine (else `503 engine_not_installed`). In external mode it then reads
+the key (else `503 credential_unavailable`, except for `custom`) and launches.
+In local mode it checks, in order: that the configured
 model has a published installation (`<id>/current`, else `503 model_missing`),
 then isolation as above (else `503 isolation_unavailable`), then that the
 installation matches its install record: a private versioned directory holding
@@ -493,6 +524,10 @@ Each exchange:
 | `isolation` | `available`; `unavailable` (required mode cannot establish isolation: real on Linux, a test launcher on macOS) |
 | `engine` | `{"text":"Fixture."}`; `{"text": ...}`; `{"text_repeat": {"unit", "count"}}` (that text repeated); `crash`; `stall` |
 | `during_upload` | none; `delete`, `stop` or `reservation_deadline`, happening while the open PUT body is being sent |
+| `transcription` | `local`; `external` (provider `openrouter` at a fake OpenAI-compatible server, with a test key) |
+| `engines` | all; `local_only` (a build without the external engine) |
+| `api_key` | `saved`; `missing` |
+| `provider_reply` | `{"text":"Fixture."}`; `unreachable`; an HTTP status the fake provider returns (401, 429, 500) |
 
 Placeholders: `fixture-request-1` and `fixture-config-1` stand for
 server-issued values; server tests substitute the real ones, and check the

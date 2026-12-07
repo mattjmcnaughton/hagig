@@ -14,9 +14,17 @@ bundle_id := "com.mattjmcnaughton.hagig"
 default:
     @just --list
 
-# Build clients/macos/.build/Hagig.app (refuses to overwrite an existing build)
+# Build clients/macos/.build/Hagig.app with local models and opt-in external transcription (refuses to overwrite an existing build)
 build:
-    bash clients/macos/bundle.sh build
+    bash clients/macos/bundle.sh build full
+
+# Build with local models only: no external transcription at all
+build-local:
+    bash clients/macos/bundle.sh build local
+
+# Build for external transcription only: no PyTorch, transformers, MLX or local models
+build-remote:
+    bash clients/macos/bundle.sh build remote
 
 # Move the build to ~/Applications/Hagig.app (the previous one is kept in .build) and open it
 install: _quit

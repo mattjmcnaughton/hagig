@@ -109,10 +109,12 @@ final class SocketTests: XCTestCase {
             var want = expected(exchange)
             switch exchange.method {
             case "GET":
-                steps = exchange.outcome == "compatible" ? [exchange, admit, text] : [exchange]
+                // An admission names the status's model; external mode has its own.
+                let paired = exchange.name == "status_external" ? try Fixtures["admit_external"] : admit
+                steps = exchange.outcome == "compatible" ? [exchange, paired, text] : [exchange]
                 if exchange.outcome == "compatible" { want = expected(text) }
             case "POST":
-                steps = [status, exchange]
+                steps = [exchange.name == "admit_external" ? try Fixtures["status_external"] : status, exchange]
                 if exchange.outcome == "admitted" { steps.append(text); want = expected(text) }
                 if exchange.then == "cancel_admitted" { steps.append(release) }
             case "PUT":
@@ -142,12 +144,17 @@ final class SocketTests: XCTestCase {
                 let settings = exchange.json?["settings"] as? [String: Any]
                 XCTAssertEqual(admission?.editorMode.rawValue, settings?["editor_mode"] as? String, exchange.name)
                 XCTAssertEqual(admission?.modelID, settings?["model_id"] as? String, exchange.name)
+                // Only an external status names a provider; local (or absent) is nil.
+                let transcription = exchange.json?["transcription"] as? [String: Any]
+                XCTAssertEqual(admission?.provider, transcription?["mode"] as? String == "external"
+                               ? transcription?["provider"] as? String : nil, exchange.name)
             }
             covered.insert(exchange.name)
         }
         let client = Set(try Fixtures.all().filter { $0.consumers.contains("client") }.map(\.name))
         XCTAssertEqual(covered.union(excluded.keys), client)
-        XCTAssertTrue(covered.isSuperset(of: ["status_api_version_2", "admit_busy", "upload_empty_text",
+        XCTAssertTrue(covered.isSuperset(of: ["status_external", "admit_external", "upload_external_unauthorized",
+                                               "status_api_version_2", "admit_busy", "upload_empty_text",
                                                "upload_unknown_code", "upload_cancelled", "cancel_reserved"]))
     }
 

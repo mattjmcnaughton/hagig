@@ -183,7 +183,22 @@ record = "ctrl+option+space"  # Default. Global shortcut; see §8.
 cancel = "ctrl+option+escape" # Default.
 copy = "cmd+shift+c"          # Default. Review's Copy all, in review only.
 dismiss = "cmd+shift+d"       # Default. Review's Dismiss, in review only.
+
+[transcription]               # Added 2026-12-07; constitution amendment of that date.
+mode = "local"                # Default. "external" is the explicit opt-in upload.
+provider = "openai"           # "openai", "openrouter" or "custom".
+# base_url = "https://…/v1"   # Custom only (https, or http to loopback); presets fix theirs.
+# model = "whisper-1"         # Optional for presets, required for custom.
+send_vocabulary = false       # Default. true also sends [vocabulary] terms as `prompt`.
 ```
+
+In external mode `[model]` is optional and the server starts a separate,
+unsandboxed remote worker (`load_remote`, backend/PROTOCOL.md) that sends one
+`POST <base_url>/audio/transcriptions` per request; the API key comes from the
+macOS login Keychain (`hagig key set|remove`), never this file. External
+failures (`credential_unavailable`, `external_*`) never fall back, retry or
+download. A bundle records its engines in `hagig/build.json` (`bundle.sh
+build full|local|remote`); a mode the build lacks is `engine_not_installed`.
 
 The Python server parses configuration with stdlib `tomllib` and validates it
 with pydantic; Swift receives only its needed settings through the API, not the
@@ -546,6 +561,8 @@ hagig model install <manifest-id> [--json]
 hagig model list [--json]
 hagig settings show
 hagig settings set [--replace]   # JSON object on stdin
+hagig key set <provider>         # API key on stdin, into the login Keychain
+hagig key remove <provider>
 hagig status
 hagig stop
 ```

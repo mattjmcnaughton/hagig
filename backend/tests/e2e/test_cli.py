@@ -435,6 +435,19 @@ def test_settings_set_writes_a_first_settings_file_the_server_accepts(home):
         "issue": None,
         "settings": None,
         "logs_dir": str(home.logs),
+        # No Keychain off macOS: no key is ever reported as saved.
+        "api_keys": {"openai": False, "openrouter": False, "custom": False},
+        "engines": ["mlx-whisper", "openai-compatible", "qwen3-asr"],
+        "presets": {
+            "openai": {
+                "base_url": "https://api.openai.com/v1",
+                "model": "gpt-transcribe",
+            },
+            "openrouter": {
+                "base_url": "https://openrouter.ai/api/v1",
+                "model": "openai/whisper-large-v3-turbo",
+            },
+        },
     }
     # Computed, never created, by a read-only command.
     assert not home.logs.parent.exists()
@@ -463,12 +476,114 @@ def test_settings_set_writes_a_first_settings_file_the_server_accepts(home):
         "cancel_shortcut": "ctrl+option+escape",
         "copy_shortcut": "cmd+shift+c",
         "dismiss_shortcut": "cmd+shift+d",
+        # Local is the default; nothing external is written until chosen.
+        "transcription_mode": "local",
+        "provider": "openai",
+        "base_url": None,
+        "external_model": None,
+        "send_vocabulary": False,
     }
+    assert "transcription" not in written
     # A partial change keeps the rest; the same values again change nothing.
     isolation = settings_set(home, {"network_isolation": "disabled"})
     assert isolation.stdout == b"updated\n"
     assert shown(home)["settings"]["vocabulary"] == terms
     assert settings_set(home, {"editor_mode": "vim"}).stdout == b"unchanged\n"
+
+
+def test_settings_set_switches_to_external_and_back_without_a_model_download(home):
+    # External mode needs no model at all, and saving it downloads nothing.
+    result = settings_set(
+        home,
+        {
+            "transcription_mode": "external",
+            "provider": "openrouter",
+            "send_vocabulary": True,
+            "vocabulary": ["Hagig"],
+        },
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (0, b"updated\n", b"")
+    with open(home.config_path, "rb") as handle:
+        written = tomllib.load(handle)
+    assert written == {
+        "vocabulary": {"terms": ["Hagig"]},
+        "transcription": {
+            "mode": "external",
+            "provider": "openrouter",
+            "send_vocabulary": True,
+        },
+    }
+    assert not home.models.exists()
+    # Custom needs a base URL and model; plain http only to loopback.
+    remote = settings_set(
+        home,
+        {
+            "provider": "custom",
+            "base_url": "http://example.com/v1",
+            "external_model": "m",
+        },
+    )
+    assert (remote.returncode, remote.stderr) == (
+        2,
+        b"config_invalid: transcription.base_url invalid_value\n",
+    )
+    assert settings_set(home, {"provider": "custom"}).stderr == (
+        b"config_invalid: transcription.base_url missing; transcription.model missing\n"
+    )
+    # Back to local: a model must be named and installed first.
+    local = settings_set(home, {"transcription_mode": "local"})
+    assert (local.returncode, local.stderr) == (
+        2,
+        b"config_invalid: model.id missing\n",
+    )
+    tracked_installation(home, "qwen3-asr-0.6b")
+    back = settings_set(
+        home, {"transcription_mode": "local", "model_id": "qwen3-asr-0.6b"}
+    )
+    assert back.stdout == b"updated\n"
+    settings = shown(home)["settings"]
+    assert (settings["transcription_mode"], settings["model_id"]) == (
+        "local",
+        "qwen3-asr-0.6b",
+    )
+    # Clearing a preset's optional model with null keeps the file valid.
+    assert settings_set(home, {"external_model": None}).stdout == b"unchanged\n"
+    for wrong in [{"send_vocabulary": "yes"}, {"provider": None}, {"model_id": None}]:
+        refused = settings_set(home, wrong)
+        assert (refused.returncode, refused.stderr) == (2, b"settings_input_invalid\n")
+
+
+def test_key_commands_refuse_without_a_keychain_and_never_echo_the_key(home):
+    secret = "sk-or-v1-SENTINEL-not-a-real-key-0123456789"
+    for args, stdin in (
+        (("key", "set", "openrouter"), secret.encode()),
+        (("key", "remove", "openrouter"), b""),
+    ):
+        result = subprocess.run(
+            [HAGIG, *args], env=home.env, input=stdin, capture_output=True, timeout=60
+        )
+        assert (result.returncode, result.stdout, result.stderr) == (
+            1,
+            b"",
+            b"credential_unavailable\n",
+        )
+    bad = subprocess.run(
+        [HAGIG, "key", "set", "elsewhere"],
+        env=home.env,
+        input=secret.encode(),
+        capture_output=True,
+        timeout=60,
+    )
+    assert (bad.returncode, bad.stderr) == (2, b"provider_invalid\n")
+    short = subprocess.run(
+        [HAGIG, "key", "set", "openai"],
+        env=home.env,
+        input=b"short",
+        capture_output=True,
+        timeout=60,
+    )
+    assert (short.returncode, short.stderr) == (2, b"api_key_invalid\n")
+    assert not home.config_path.exists()
 
 
 def test_settings_set_refuses_without_writing(home):

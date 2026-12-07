@@ -10,6 +10,7 @@ private final class ScriptedHelper: @unchecked Sendable {
     var shown = #"{"path":"/x/config.toml","exists":false,"issue":null,"settings":null}"#
     var install: (lines: [String], exit: HelperExit) = ([], HelperExit(status: 0, error: nil))
     var set = HelperExit(status: 0, error: nil)
+    var key = HelperExit(status: 0, error: nil)
     /// Holds `model install` until released, to observe progress and cancel.
     var gate: CheckedContinuation<Void, Never>?
     var holdInstall = false
@@ -38,6 +39,7 @@ private final class ScriptedHelper: @unchecked Sendable {
             case ["model", "list"]: line(listing); return HelperExit(status: 0, error: nil)
             case ["settings", "show"]: line(shown); return HelperExit(status: 0, error: nil)
             case ["settings", "set"]: return set
+            case ["key", "set"], ["key", "remove"]: return key
             case ["model", "install"]:
                 for item in install.lines { line(item) }
                 if holdInstall {
@@ -146,7 +148,9 @@ final class PreferencesTests: XCTestCase {
         let object = try? JSONSerialization.jsonObject(with: Data(helper.inputs[0].utf8)) as? [String: Any]
         XCTAssertEqual(object.map { Set($0.keys) }, ["model_id", "editor_mode", "network_isolation", "vocabulary",
                                                      "record_shortcut", "cancel_shortcut",
-                                                     "copy_shortcut", "dismiss_shortcut"])
+                                                     "copy_shortcut", "dismiss_shortcut", "transcription_mode",
+                                                     "provider", "base_url", "external_model", "send_vocabulary"])
+        XCTAssertEqual(object?["transcription_mode"] as? String, "local", "local stays the default")
         XCTAssertEqual(object?["record_shortcut"] as? String, "ctrl+option+space")
         XCTAssertEqual(object?["copy_shortcut"] as? String, "cmd+shift+c")
         XCTAssertEqual(object?["dismiss_shortcut"] as? String, "cmd+shift+d")
@@ -209,6 +213,67 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(sent["copy_shortcut"] as? String, "option+return")
         XCTAssertEqual(sent["dismiss_shortcut"] as? String, "ctrl+f5")
         XCTAssertEqual(sent["record_shortcut"] as? String, Shortcut.defaultRecord)
+    }
+
+    func testExternalSettingsRoundTripAndClearTheCustomAddress() async throws {
+        let helper = ScriptedHelper()
+        helper.shown = #"{"path":"/x/config.toml","exists":true,"issue":null,"settings":{"model_id":null,"editor_mode":"standard","network_isolation":"required","vocabulary":["Hagig"],"transcription_mode":"external","provider":"custom","base_url":"http://127.0.0.1:8000/v1","external_model":"whisper-1","send_vocabulary":true},"api_keys":{"openai":false,"openrouter":true,"custom":false},"engines":["openai-compatible"],"presets":{"openrouter":{"base_url":"https://openrouter.ai/api/v1","model":"openai/whisper-large-v3-turbo"}}}"#
+        let preferences = Preferences(run: helper.run)
+        preferences.loadSettings()
+        await settle { preferences.settings != nil }
+        let loaded = try XCTUnwrap(preferences.settings)
+        XCTAssertNil(loaded.modelId)
+        XCTAssertTrue(loaded.external)
+        XCTAssertEqual(loaded.baseUrl, "http://127.0.0.1:8000/v1")
+        XCTAssertEqual(loaded.externalModel, "whisper-1")
+        XCTAssertTrue(loaded.sendVocabulary)
+        XCTAssertEqual(preferences.apiKeys, ["openai": false, "openrouter": true, "custom": false])
+        XCTAssertFalse(preferences.hasLocalEngine, "a remote-only build has no on-device engine")
+        XCTAssertTrue(preferences.hasRemoteEngine)
+        XCTAssertEqual(preferences.presets["openrouter"]?.model, "openai/whisper-large-v3-turbo")
+        // Moving to a preset sends explicit nulls, so the file's custom address is
+        // cleared (a preset refuses one), and no model_id at all.
+        var preset = loaded
+        preset.provider = "openrouter"
+        preset.baseUrl = nil
+        preset.externalModel = nil
+        preferences.save(preset)
+        await settle { !helper.inputs.isEmpty }
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(helper.inputs[0].utf8)) as? [String: Any])
+        XCTAssertTrue(sent["base_url"] is NSNull)
+        XCTAssertTrue(sent["external_model"] is NSNull)
+        XCTAssertNil(sent["model_id"])
+        XCTAssertEqual(sent["transcription_mode"] as? String, "external")
+        XCTAssertEqual(sent["send_vocabulary"] as? Bool, true)
+    }
+
+    func testSettingsFromAHelperBeforeExternalModeAreLocal() async {
+        let helper = ScriptedHelper()
+        helper.shown = #"{"path":"/x/config.toml","exists":true,"issue":null,"settings":{"model_id":"qwen3-asr-0.6b","editor_mode":"standard","network_isolation":"required","vocabulary":[]}}"#
+        let preferences = Preferences(run: helper.run)
+        preferences.loadSettings()
+        await settle { preferences.settings != nil }
+        XCTAssertEqual(preferences.settings?.external, false)
+        XCTAssertEqual(preferences.settings?.sendVocabulary, false)
+        XCTAssertNil(preferences.engines)
+        XCTAssertTrue(preferences.hasLocalEngine)
+    }
+
+    func testAPIKeyTravelsOnStdinNeverInArguments() async {
+        let helper = ScriptedHelper()
+        let preferences = Preferences(run: helper.run)
+        let key = "sk-or-v1-synthetic-not-a-real-key"
+        preferences.setKey(key, provider: "openrouter")
+        await settle { helper.commands.contains("settings show") }
+        XCTAssertEqual(helper.calls.first, ["key", "set", "openrouter"])
+        XCTAssertFalse(helper.calls.joined().joined().contains(key))
+        XCTAssertEqual(helper.inputs, [key + "\n"])
+        XCTAssertNil(preferences.keyFailure)
+        helper.key = HelperExit(status: 1, error: "credential_write_failed")
+        preferences.removeKey(provider: "openrouter")
+        await settle { preferences.keyFailure != nil }
+        XCTAssertEqual(helper.calls.last { $0.first == "key" }, ["key", "remove", "openrouter"])
+        XCTAssertEqual(preferences.keyFailure, "credential_write_failed")
     }
 
     func testWithoutAHelperNothingRuns() {

@@ -2,7 +2,8 @@
 
 Audited: 2026-11-24, at commit `20bf34d` on `main` (2026-11-22), then updated
 2026-12-06 for the commit that ships it, which upgrades fastapi to 0.165.0 and
-filelock to 4.3.2 to clear their advisories. Re-check this document after a
+filelock to 4.3.2 to clear their advisories, and again 2026-12-07 for opt-in
+external transcription (§2.3.1), which adds no dependency. Re-check this document after a
 dependency, model or sandbox change; it describes those commits, not later
 ones.
 
@@ -29,8 +30,11 @@ is a local dictation tool with a small, well-understood network footprint.
 It has no code path that sends your speech or transcripts anywhere, and the
 process that runs the speech model is blocked from the network by macOS. That
 is a design property checked by source review and hosted tests, not a
-system-wide guarantee (see §2.3). The main questions for a security team are
-not privacy leaks. They are:
+system-wide guarantee (see §2.3). The one exception is a mode you must turn on
+yourself: **external transcription** sends each recording to a speech-to-text
+API you configure (§2.3.1). It is off by default, labelled while on, and can
+be left out of the build entirely (`just build-local`). The main questions for
+a security team are not privacy leaks. They are:
 
 - **an unreviewed binary:** you build it yourself and it is signed ad hoc;
 - **a large dependency set:** it bundles 62 Python packages, including
@@ -46,9 +50,9 @@ policy may have a rule about.
 
 | Question | Answer |
 | --- | --- |
-| Does audio or text leave the Mac? | Not through Hagig. Transcription runs locally, and there is no account, telemetry, analytics or crash reporting.[^code-nonet] Only the speech-model process is blocked from the network by macOS; the app, server and CLI make no requests during dictation by design but are not sandboxed. Once you copy text, the clipboard and the apps you paste into are outside Hagig's control. |
-| When does it use the network? | Twice, both started by you: `just build` downloads the locked packages and the Python runtime, and **Download…** fetches one model from Hugging Face (plus a converter script from GitHub for Whisper).[^installer][^bundle] |
-| Is anything saved? | Settings, models and logs. Audio is held in memory only, and Hagig writes no transcripts to disk; the optional `hagig transcribe` command prints its transcript to your terminal. Logs never contain transcripts, vocabulary or paths, but they do record usage metadata: when you recorded, how long, byte counts and which model.[^readme-logs][^applog] |
+| Does audio or text leave the Mac? | Not through Hagig in its default local mode. Only if you choose **External API** in Settings does each recording's audio (and your vocabulary, only if you also allow that) go to the provider you configured, which returns the transcript (§2.3.1). In local mode, transcription runs locally, and there is no account, telemetry, analytics or crash reporting.[^code-nonet] Only the speech-model process is blocked from the network by macOS; the app, server and CLI make no requests during dictation by design but are not sandboxed. Once you copy text, the clipboard and the apps you paste into are outside Hagig's control. |
+| When does it use the network? | In local mode, twice, both started by you: `just build` downloads the locked packages and the Python runtime, and **Download…** fetches one model from Hugging Face (plus a converter script from GitHub for Whisper).[^installer][^bundle] In external mode, also once per recording, to the configured provider only. |
+| Is anything saved? | Settings, models, logs and, only if you save one, an external provider's API key in your login Keychain. Audio is held in memory only, and Hagig writes no transcripts to disk; the optional `hagig transcribe` command prints its transcript to your terminal. Logs never contain transcripts, vocabulary or paths, but they do record usage metadata: when you recorded, how long, byte counts and which model.[^readme-logs][^applog] |
 | Which permissions does it ask for? | Microphone only. Global shortcuts use an API that needs no Accessibility or Input Monitoring permission.[^hotkey] It never reads other apps' text and never pastes or presses Return. |
 | Does it listen all the time? | No. It records only after you press Record or the shortcut, stops after five minutes at most, and shows a recording indicator in the menu bar. |
 | Clipboard? | **Copy** writes with Apple's current-device-only option, so Universal Clipboard does not send the text to your iPhone or other Macs.[^pasteboard] Clipboard managers and the app you paste into can still keep it. |
@@ -68,7 +72,8 @@ Ranked from most to least likely to matter to a corporate security team.
 | 5 | **Whisper setup runs a downloaded script.** Installing Whisper runs Apple's `convert.py` from GitHub once, outside the network sandbox, and it imports PyTorch. | Low | It is pinned to one commit and checked by SHA-256 before it runs, and it gets a stripped environment with offline settings.[^installer] Qwen needs no script. |
 | 6 | **Experimental build.** It has run end to end only on hosted macOS virtual machines, not on a physical Mac.[^readme-status] | Low (security), Medium (reliability) | This affects reliability more than security. Expect rough edges. |
 | 7 | **Local same-user trust.** Hagig trusts every program running as your user. Such a program can use the service socket to transcribe or stop the service, could stand in for the server and receive new recordings (the app checks the socket's owner and permissions, not which program answers), or could inject code into the app, which lacks the hardened runtime. | Low | Software running as you can already read your files and, with the right permissions, your microphone. This is the usual trust model for unsandboxed Mac apps, but state it to your security team. macOS may ask for microphone access again if the main executable changes, but that is unverified, and it would not cover the bundled Python files (which receive every recording) or `config.toml`, which a same-user program could also edit.[^tcc][^same-user] |
-| 8 | **Building needs Xcode and other tools.** A full Xcode install (16.4 or 27.2), roughly 10 GB or more, from Apple. Its first launch needs an administrator password. Xcode 16.4 runs on macOS up to 26.1.x and 27.2 needs macOS 26.6 or later, so a Mac on macOS 26.2 to 26.5.x cannot build Hagig with either.[^xcode-fl][^xcode-req] | Low (security), possibly policy | Xcode is Apple-signed and widely approved for engineers. If you are not an admin, IT installs it. Hagig needs no simulators, debugging rights or Developer Tools exceptions. Prefer IT-managed installs of uv and just over `curl … \| sh`. See §2.9. |
+| 8 | **External mode, if you turn it on, uploads audio.** Each recording goes to the provider you chose (OpenAI, OpenRouter or a custom address) under that provider's retention terms, from a worker process that is *not* network-blocked. The API key sits in your login Keychain, readable by any program running as you. | Low (off by default), policy if enabled | Leave it off unless your company approves that provider for voice data. It is never selected automatically and never falls back. `just build-local` builds an app without it; `just build-remote` builds one without local models. Details and limits in §2.3.1. |
+| 9 | **Building needs Xcode and other tools.** A full Xcode install (16.4 or 27.2), roughly 10 GB or more, from Apple. Its first launch needs an administrator password. Xcode 16.4 runs on macOS up to 26.1.x and 27.2 needs macOS 26.6 or later, so a Mac on macOS 26.2 to 26.5.x cannot build Hagig with either.[^xcode-fl][^xcode-req] | Low (security), possibly policy | Xcode is Apple-signed and widely approved for engineers. If you are not an admin, IT installs it. Hagig needs no simulators, debugging rights or Developer Tools exceptions. Prefer IT-managed installs of uv and just over `curl … \| sh`. See §2.9. |
 
 ### What is not a risk here
 
@@ -91,7 +96,10 @@ Ranked from most to least likely to matter to a corporate security team.
    and on Chinese-origin AI models if you want Qwen.
 2. Build from a commit you have read, such as the one above, and keep the
    build command's output.
-3. Keep **Block the transcription worker's network** on (the default).
+3. Keep **Block the transcription worker's network** on (the default), and
+   leave Transcription on **On this Mac** (the default) unless your company has
+   approved an external speech-to-text provider. To rule it out, build with
+   `just build-local`.
 4. If your clipboard manager syncs or keeps history, exclude Hagig or turn
    syncing off **before** copying sensitive dictation; clearing the clipboard
    afterwards cannot undo what was already captured.
@@ -108,6 +116,8 @@ Ranked from most to least likely to matter to a corporate security team.
   use Whisper only.
 - Is a per-user background service that listens on a Unix socket (no TCP port)
   acceptable?
+- If I want external transcription: which speech-to-text providers, if any, are
+  approved for voice data, and may an API key live in my login Keychain?
 
 ---
 
@@ -138,6 +148,9 @@ hagig server (Python, FastAPI/uvicorn)   ── settings, request state, logs
    │  stdin/stdout pipes, length-prefixed frames
    ▼
 hagig worker (Python + PyTorch or MLX)   ── speech model, under sandbox-exec (deny network*)
+   or, in opt-in external mode only:
+hagig worker (Python + httpx)            ── one HTTPS POST per recording to the configured
+                                            provider; no model, not network-blocked
 
 hagig CLI  ── `model install`: the only runtime code that makes network requests
               (not sandboxed; Whisper's converter also runs here, unsandboxed)
@@ -162,7 +175,8 @@ hagig CLI  ── `model install`: the only runtime code that makes network requ
 | `just build` | PyPI (`files.pythonhosted.org`), uv's Python runtime downloads (python-build-standalone on GitHub), SwiftPM fetches from GitHub | You | `uv sync --frozen` installs exactly the lockfile's versions and SHA-256 hashes; Swift resolves from `Package.resolved`, but plain `swift build` may update it, so check `git status` after building. The `hatchling` build backend is resolved at build time and not locked (§2.6).[^bundle][^unpinned] |
 | **Download…** a model | `huggingface.co` and its CDN (`*.hf.co`, `*.huggingface.co`); `raw.githubusercontent.com` for Whisper's converter | You, after a confirmation dialog | HTTPS only, default port only, at most five redirects, each checked against the allowed hosts; the size and SHA-256 of every file are checked while streaming.[^installer] |
 | Behind a corporate proxy | same hosts | n/a | The downloader ignores proxy variables and `SSL_CERT_FILE` (`trust_env=False`) and uses certifi's CA bundle, so a required proxy or TLS-inspecting gateway makes the download fail rather than pass through. Allow `huggingface.co`, its CDN hosts (a reviewer saw `us.gcp.cdn.hf.co`) and `raw.githubusercontent.com`.[^proxy] |
-| Normal dictation | none | n/a | The worker runs under `(deny network*)`. Recorded runs on hosted macOS show both engines transcribing with the network blocked, and no DNS lookups or socket events with it available.[^audit49] |
+| External mode (opt-in) | The configured provider's `<base>/audio/transcriptions` only | You, by choosing External API; then each recording | The remote worker's one outbound connection; see §2.3.1. |
+| Normal dictation (local mode) | none | n/a | The worker runs under `(deny network*)`. Recorded runs on hosted macOS show both engines transcribing with the network blocked, and no DNS lookups or socket events with it available.[^audit49] |
 
 What the installer sends to Hugging Face: ordinary HTTPS `GET` requests from
 `httpx`. It does not use the Hugging Face Hub client, its cache or your HF
@@ -178,6 +192,68 @@ worker's incidental network use (§2.4), and is why it is on by default.[^audit4
 not network-blocked; the claim for them rests on source review (they contain
 no outbound request except the installer's) and on the hosted test runs, which
 are finite.
+
+### 2.3.1 External transcription (opt-in)
+
+Added 2026-12-07 under the constitution's amendment of that date. Local is the
+default; the server uses external mode only when `[transcription] mode =
+"external"` is in the settings file, which only the user's own choice in
+Settings (or a hand edit) writes.
+
+**What leaves the Mac, and when.** One HTTPS `POST <base>/audio/transcriptions`
+per recording, after you press Stop, as `multipart/form-data`: the recording
+as 16-bit 16 kHz mono WAV (at most about 9.6 MB for the five-minute cap), the
+model name, `language=en` and `response_format=json`. Your vocabulary goes as
+`prompt` only when **Also send vocabulary as a hint** (`send_vocabulary`) is
+also on. The API key goes in `Authorization: Bearer`. The transcript comes
+back in the response. Nothing else is sent: no logs, settings, device or
+user identifiers. The provider's own logging and retention apply to what it
+receives.[^remote-engine]
+
+| Provider | Base URL | Notes |
+| --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` (fixed) | Default model `gpt-transcribe`. |
+| OpenRouter | `https://openrouter.ai/api/v1` (fixed) | Same path as OpenAI. OpenRouter documents base64 JSON (`input_audio`) as its own format and also accepts the OpenAI-style multipart upload Hagig sends, up to 25 MB; it routes to an upstream provider (OpenAI, Groq and others), so audio reaches that provider too.[^openrouter-stt] |
+| Custom | Your URL | `https://` only, or `http://` to `localhost`, `127.0.0.1` or `::1`; no credentials, query or fragment in the URL. |
+
+**Which process makes the call.** Neither the app, the server nor the CLI.
+The server starts a *separate* worker for external mode (`python -I -m
+hagig.worker` with the same allowlisted environment, no `sandbox-exec`) and
+gives it the address, model, key and (if allowed) vocabulary in its first
+pipe frame. That worker imports only `httpx`, not PyTorch, transformers or
+MLX, and loads no model. httpx ignores proxy and `.netrc` settings
+(`trust_env=False`) and follows no redirects, so audio and the key reach only
+the configured address. A recorded run against OpenRouter on 2026-12-07 found
+that this worker was the only Hagig process with a TCP socket during
+dictation.[^live-run] In local mode nothing here runs: the local worker is
+started exactly as before, under `(deny network*)`, and §2.4 is unchanged.
+
+**The API key.** Saved with `hagig key set <provider>` (the app's
+**Replace…** calls it), which reads the key from stdin and stores it with
+Apple's `/usr/bin/security` as a generic password in the login Keychain:
+service `com.mattjmcnaughton.hagig.api-key`, account the provider name, so a
+key is only sent to the provider it was saved for. It never appears in a
+command line, an environment variable, `config.toml`, a log or an error. The
+server reads it each time it starts a remote worker and passes it on the pipe.
+Limits: because the item trusts `security` itself, any program running as you
+can read it without a prompt (the same-user trust in risk 7), and it is in
+the worker's memory while it runs.[^credentials]
+
+**No fallback.** If the provider is unreachable, refuses the key or returns
+an error, the recording ends with `external_unreachable`,
+`external_unauthorized`, `external_rejected` or `external_failed` (a missing
+key is `credential_unavailable`). Hagig retries nothing, never transcribes on
+the Mac instead and never downloads a model in response. Switching back to
+local is a choice in Settings.[^protocol]
+
+**What external mode skips.** No model download, no model in memory (local
+models take 1.6–4 GB), and no network sandbox for that worker, because it
+needs the network. These are skipped per launch, from the settings. To skip
+them at install time, `just build-remote` builds an app without PyTorch,
+transformers, MLX or local models; `just build-local` builds one without the
+external engine, so external mode cannot be turned on at all. Each bundle
+records which engines it carries, and a mode its build lacks fails with
+`engine_not_installed`.[^bundle]
 
 ### 2.4 The network sandbox in detail
 
@@ -387,8 +463,9 @@ so re-check on update.
 
 | Path | Contents | Permissions |
 | --- | --- | --- |
-| `~/.config/hagig/config.toml` | Model choice, editor mode, vocabulary terms, shortcuts, isolation mode | Written atomically as `0600` by the bundled helper the app calls[^settings] |
+| `~/.config/hagig/config.toml` | Model choice, editor mode, vocabulary terms, shortcuts, isolation mode, transcription mode, provider, custom base URL and external model (never the API key) | Written atomically as `0600` by the bundled helper the app calls[^settings] |
 | `~/.local/share/hagig/models/` | Model files and an install record with their hashes | Hagig-created directories `0700` and downloads `0600`; Whisper's converted files use ordinary permissions[^model-perms] |
+| Login Keychain, service `com.mattjmcnaughton.hagig.api-key` | External providers' API keys, only if you save one | Keychain item; readable by programs running as you (§2.3.1) |
 | `~/.local/state/hagig/logs/` | `app.log` and `server.log`: fixed event names and error codes, plus content-free usage metadata (timestamps, durations, byte counts, model, input source); about 1 MiB each plus one rotation | `0700` directory[^applog] |
 | Per-user temp dir `hagig/` | Socket and lock files | `0700` directory, `0600` files |
 | `$TMPDIR/torchinductor_<user>` | An empty directory that PyTorch creates on import | Content-free; recorded, not prevented[^audit49] |
@@ -462,6 +539,10 @@ installed at first launch remain until IT or an admin removes them.
   version, and the uv and just versions.
 - httpx2 and httpcore2 have no PyPI provenance attestations.
 - Whisper's converter runs outside the network sandbox, under a pinned hash.
+- External mode (off by default) sends audio to a third party under its terms,
+  from an unsandboxed worker; its API key is readable by same-user programs.
+  The OpenRouter evidence is one recorded run on Linux plus hosted-macOS
+  Keychain and bundle checks, not physical-Mac acceptance.
 - The sandbox mechanism is deprecated by Apple; a future macOS could remove it.
   In that case required mode fails closed rather than running unsandboxed.
 
@@ -845,8 +926,38 @@ These are downloaded only when you choose a model. They are listed in §2.5.
     with `worker_env` (allowlisted environment plus offline variables), stdio
     discarded, with a 30-minute timeout, and not under `sandbox-exec`.
 
+[^remote-engine]: `backend/src/hagig/engines/openai_compatible.py`: the
+    multipart fields, `trust_env=False`, no redirects, a 100 s timeout, and
+    "Every failure is an EngineError with a stable code … Nothing is retried
+    and nothing falls back to a local model."
+
+[^openrouter-stt]: OpenRouter, "Speech-to-Text"
+    (<https://openrouter.ai/docs/guides/overview/multimodal/stt>): "The
+    endpoint also accepts OpenAI-style `multipart/form-data` requests, so
+    clients built for OpenAI's `/v1/audio/transcriptions` … work by pointing
+    their base URL at `openrouter.ai/api/v1`"; API reference
+    (<https://openrouter.ai/docs/api/api-reference/stt/create-transcription>):
+    the multipart `file` is "Max 25 MB". Read 2026-12-07.
+
+[^live-run]: `backend/tests/live/test_openrouter.py`, run once on 2026-12-07
+    (Linux orb, temporary $1-limit key, since revoked): the real CLI, server
+    and remote worker transcribed the fixture speech through OpenRouter; only
+    the `python -I -m hagig.worker` process held a TCP socket, and the key was
+    in no process's arguments or environment, log or settings file. Skipped
+    without `HAGIG_LIVE_OPENROUTER_KEY`, so never run in CI.
+
+[^credentials]: `backend/src/hagig/credentials.py`: "the key travels on its
+    stdin or stdout, never in an argument list, an environment variable, the
+    settings file or a log. Items created this way trust `security` itself,
+    so reading one back needs no prompt".
+
+[^protocol]: `backend/PROTOCOL.md`, error codes `credential_unavailable`,
+    `engine_not_installed` and `external_*`.
+
 [^bundle]: `clients/macos/bundle.sh`: `uv sync --frozen --no-dev --no-editable
-    … --extra qwen3-asr --extra mlx-whisper`; the
+    … --extra qwen3-asr --extra mlx-whisper` for `full` (the default; `remote`
+    takes neither extra and asserts no torch, transformers or MLX is present,
+    and writes `hagig/build.json` naming the engines); the
     `.pth`/`sitecustomize`/`usercustomize` refusal; the byte comparison of
     backend files; `codesign --force --sign - --timestamp=none` (no
     `--options runtime`).

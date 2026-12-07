@@ -33,6 +33,9 @@ struct SettingsView: View {
     @State private var draft: Draft
     @State private var loginStatus = LoginItem.Status.disabled
     @State private var loginFailed = false
+    /// A key being typed; cleared once handed to the helper. Never stored here.
+    @State private var newKey = ""
+    @State private var enteringKey = false
 
     /// Vocabulary is edited as one term per line.
     struct Draft: Equatable {
@@ -44,6 +47,11 @@ struct SettingsView: View {
         var cancelShortcut: String
         var copyShortcut: String
         var dismissShortcut: String
+        var external: Bool
+        var provider: String
+        var baseURL: String
+        var externalModel: String
+        var sendVocabulary: Bool
 
         init(_ stored: StoredSettings?, fallbackModel: String?) {
             modelID = stored?.modelId ?? fallbackModel ?? ""
@@ -54,15 +62,35 @@ struct SettingsView: View {
             cancelShortcut = stored?.cancelShortcut ?? Shortcut.defaultCancel
             copyShortcut = stored?.copyShortcut ?? Shortcut.defaultCopy
             dismissShortcut = stored?.dismissShortcut ?? Shortcut.defaultDismiss
+            external = stored?.external ?? false
+            provider = stored?.provider ?? "openai"
+            baseURL = stored?.baseUrl ?? ""
+            externalModel = stored?.externalModel ?? ""
+            sendVocabulary = stored?.sendVocabulary ?? false
         }
 
         var stored: StoredSettings {
             let terms = vocabulary.split(whereSeparator: \.isNewline)
                 .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            return StoredSettings(modelId: modelID, editorMode: editorMode,
+            let model = externalModel.trimmingCharacters(in: .whitespaces)
+            let url = baseURL.trimmingCharacters(in: .whitespaces)
+            return StoredSettings(modelId: modelID.isEmpty ? nil : modelID, editorMode: editorMode,
                                   networkIsolation: isolated ? "required" : "disabled", vocabulary: terms,
                                   recordShortcut: recordShortcut, cancelShortcut: cancelShortcut,
-                                  copyShortcut: copyShortcut, dismissShortcut: dismissShortcut)
+                                  copyShortcut: copyShortcut, dismissShortcut: dismissShortcut,
+                                  transcriptionMode: external ? "external" : "local", provider: provider,
+                                  // A preset's address is fixed; the backend refuses one.
+                                  baseUrl: provider == "custom" && !url.isEmpty ? url : nil,
+                                  externalModel: model.isEmpty ? nil : model, sendVocabulary: sendVocabulary)
+        }
+
+        /// Local needs a model; Custom needs an address and a model. The
+        /// backend validates the values themselves.
+        var transcriptionReady: Bool {
+            guard external else { return !modelID.isEmpty }
+            guard provider == "custom" else { return true }
+            return !baseURL.trimmingCharacters(in: .whitespaces).isEmpty
+                && !externalModel.trimmingCharacters(in: .whitespaces).isEmpty
         }
 
         /// All four parse and differ pairwise, as the backend requires.
@@ -96,7 +124,8 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Settings").font(.system(size: 21, weight: .semibold, design: .serif))
                 .accessibilityAddTraits(.isHeader)
-            model
+            transcription
+            if !draft.external { model }
             field("Editor") {
                 Picker("Editor", selection: $draft.editorMode) {
                     Text("Standard").tag("standard")
@@ -113,13 +142,15 @@ struct SettingsView: View {
                     .background(HagigView.panel, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .accessibilityLabel("Vocabulary, one term per line")
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle("Block the transcription worker's network", isOn: $draft.isolated)
-                    .toggleStyle(.checkbox)
-                if !draft.isolated {
-                    Text("The worker then runs without the macOS network sandbox. Hagig still never uploads or downloads while transcribing.")
-                        .font(.system(size: 11)).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+            if !draft.external {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Block the transcription worker's network", isOn: $draft.isolated)
+                        .toggleStyle(.checkbox)
+                    if !draft.isolated {
+                        Text("The worker then runs without the macOS network sandbox. Hagig still never uploads or downloads while transcribing.")
+                            .font(.system(size: 11)).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             VStack(alignment: .leading, spacing: 14) {
@@ -145,7 +176,7 @@ struct SettingsView: View {
                 }
                 .controlSize(.large).buttonStyle(.borderedProminent)
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(draft.modelID.isEmpty || !draft.shortcutsValid || preferences.saving || !preferences.hasHelper)
+                .disabled(!draft.transcriptionReady || !draft.shortcutsValid || preferences.saving || !preferences.hasHelper)
             }
         }
         .onAppear {
@@ -155,6 +186,102 @@ struct SettingsView: View {
         .onChange(of: preferences.settingsRevision) { _ in
             draft = Draft(preferences.settings, fallbackModel: draft.modelID.isEmpty
                           ? Self.firstInstalled(preferences) : draft.modelID)
+        }
+    }
+
+    /// Where speech is transcribed. On this Mac is the default; External API
+    /// is the explicit opt-in that uploads each recording, labelled as such.
+    private var transcription: some View {
+        field("Transcription") {
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("Transcription", selection: $draft.external) {
+                    Text("On this Mac").tag(false)
+                    Text("External API").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                if draft.external {
+                    external
+                } else if !preferences.hasLocalEngine {
+                    Text("This build has no on-device engine. Choose External API, or install the full build.")
+                        .font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Audio and transcripts stay on this Mac.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private static let providers = [("openai", "OpenAI"), ("openrouter", "OpenRouter"), ("custom", "Custom")]
+
+    @ViewBuilder private var external: some View {
+        let preset = preferences.presets[draft.provider]
+        let destination = draft.provider == "custom"
+            ? (draft.baseURL.isEmpty ? "the address below" : draft.baseURL) : preset?.baseUrl ?? providerName(draft.provider)
+        Label {
+            Text("Each recording leaves this Mac: its audio\(draft.sendVocabulary ? " and vocabulary" : "") is uploaded to \(destination) for transcription. If that fails, Hagig reports it and never transcribes on this Mac instead.")
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: { Image(systemName: "cloud") }
+            .font(.system(size: 11)).foregroundStyle(.orange)
+            .accessibilityLabel("External API: audio leaves this Mac")
+        if preferences.engines != nil, !preferences.hasRemoteEngine {
+            Text("This build does not include external transcription.")
+                .font(.system(size: 11)).foregroundStyle(.orange)
+        }
+        Picker("Provider", selection: $draft.provider) {
+            ForEach(Self.providers, id: \.0) { Text($0.1).tag($0.0) }
+        }
+        .onChange(of: draft.provider) { _ in enteringKey = false; newKey = "" }
+        if draft.provider == "custom" {
+            TextField("https://…/v1", text: $draft.baseURL)
+                .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
+                .autocorrectionDisabled().accessibilityLabel("Base URL")
+        }
+        HStack(spacing: 8) {
+            Text("Model").frame(width: 52, alignment: .leading)
+            TextField(preset?.model ?? "Model name", text: $draft.externalModel)
+                .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
+                .autocorrectionDisabled().accessibilityLabel("External model")
+        }
+        Toggle("Also send vocabulary as a hint", isOn: $draft.sendVocabulary).toggleStyle(.checkbox)
+        apiKey
+    }
+
+    /// Only whether a key is saved; Replace and Remove apply at once, through
+    /// the helper, into the macOS Keychain.
+    @ViewBuilder private var apiKey: some View {
+        let provider = draft.provider
+        let saved = preferences.apiKeys[provider] == true
+        HStack(spacing: 8) {
+            Text("API key").fixedSize()
+            Label(saved ? "Saved" : "Not set", systemImage: saved ? "key.fill" : "key")
+                .font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize()
+                .foregroundStyle(saved ? Color.secondary : Color.orange)
+                .accessibilityLabel(saved ? "API key saved in Keychain" : "API key not set")
+            Spacer(minLength: 0)
+            if !enteringKey {
+                Button(saved ? "Replace…" : "Add…") { enteringKey = true }.controlSize(.small).fixedSize()
+                if saved {
+                    Button("Remove") { preferences.removeKey(provider: provider) }.controlSize(.small).fixedSize()
+                }
+            }
+        }
+        .disabled(preferences.changingKey || !preferences.hasHelper)
+        if enteringKey {
+            HStack(spacing: 8) {
+                SecureField("Paste the \(providerName(provider)) API key", text: $newKey)
+                    .textFieldStyle(.roundedBorder).accessibilityLabel("New API key")
+                Button("Save key") {
+                    preferences.setKey(newKey, provider: provider)
+                    newKey = ""
+                    enteringKey = false
+                }
+                .controlSize(.small).disabled(newKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Cancel") { newKey = ""; enteringKey = false }.controlSize(.small)
+            }
+        }
+        if let failure = preferences.keyFailure {
+            Text(Preferences.explain(failure)).font(.system(size: 11)).foregroundStyle(.orange)
         }
     }
 

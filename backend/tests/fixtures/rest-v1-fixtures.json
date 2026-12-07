@@ -74,6 +74,42 @@
       "statuses": [
         504
       ]
+    },
+    {
+      "code": "engine_not_installed",
+      "statuses": [
+        503
+      ]
+    },
+    {
+      "code": "credential_unavailable",
+      "statuses": [
+        503
+      ]
+    },
+    {
+      "code": "external_unreachable",
+      "statuses": [
+        503
+      ]
+    },
+    {
+      "code": "external_unauthorized",
+      "statuses": [
+        502
+      ]
+    },
+    {
+      "code": "external_rejected",
+      "statuses": [
+        502
+      ]
+    },
+    {
+      "code": "external_failed",
+      "statuses": [
+        502
+      ]
     }
   ],
   "client_local_codes": [
@@ -113,11 +149,11 @@
           ],
           [
             "content-length",
-            "468"
+            "501"
           ]
         ],
         "body": {
-          "hex": "7b226170695f76657273696f6e223a312c227374617465223a2269646c65222c22776f726b6572223a22616273656e74222c226e6574776f726b5f69736f6c6174696f6e223a227265717569726564222c22636f6e6669675f67656e65726174696f6e223a22666978747572652d636f6e6669672d31222c2273657474696e6773223a7b22656469746f725f6d6f6465223a227374616e64617264222c226d6f64656c5f6964223a227177656e332d6173722d302e3662222c226c616e6775616765223a22656e227d2c22617564696f223a7b22656e636f64696e67223a226633326c65222c2273616d706c655f726174655f687a223a31363030302c226368616e6e656c73223a317d2c226c696d697473223a7b226a736f6e5f626f64795f6279746573223a36353533362c22726573756c745f626f64795f6279746573223a36353533362c22617564696f5f6279746573223a31393230303030307d2c22646561646c696e6573223a7b2275706c6f61645f73746172745f7365636f6e6473223a352c227265736572766174696f6e5f7365636f6e6473223a3333302c22636f6d7075746174696f6e5f7365636f6e6473223a3132302c22636c69656e745f776169745f7365636f6e6473223a3132357d7d",
+          "hex": "7b226170695f76657273696f6e223a312c227374617465223a2269646c65222c22776f726b6572223a22616273656e74222c226e6574776f726b5f69736f6c6174696f6e223a227265717569726564222c22636f6e6669675f67656e65726174696f6e223a22666978747572652d636f6e6669672d31222c2273657474696e6773223a7b22656469746f725f6d6f6465223a227374616e64617264222c226d6f64656c5f6964223a227177656e332d6173722d302e3662222c226c616e6775616765223a22656e227d2c227472616e736372697074696f6e223a7b226d6f6465223a226c6f63616c227d2c22617564696f223a7b22656e636f64696e67223a226633326c65222c2273616d706c655f726174655f687a223a31363030302c226368616e6e656c73223a317d2c226c696d697473223a7b226a736f6e5f626f64795f6279746573223a36353533362c22726573756c745f626f64795f6279746573223a36353533362c22617564696f5f6279746573223a31393230303030307d2c22646561646c696e6573223a7b2275706c6f61645f73746172745f7365636f6e6473223a352c227265736572766174696f6e5f7365636f6e6473223a3333302c22636f6d7075746174696f6e5f7365636f6e6473223a3132302c22636c69656e745f776169745f7365636f6e6473223a3132357d7d",
           "json": {
             "api_version": 1,
             "state": "idle",
@@ -128,6 +164,88 @@
               "editor_mode": "standard",
               "model_id": "qwen3-asr-0.6b",
               "language": "en"
+            },
+            "transcription": {
+              "mode": "local"
+            },
+            "audio": {
+              "encoding": "f32le",
+              "sample_rate_hz": 16000,
+              "channels": 1
+            },
+            "limits": {
+              "json_body_bytes": 65536,
+              "result_body_bytes": 65536,
+              "audio_bytes": 19200000
+            },
+            "deadlines": {
+              "upload_start_seconds": 5,
+              "reservation_seconds": 330,
+              "computation_seconds": 120,
+              "client_wait_seconds": 125
+            }
+          }
+        }
+      },
+      "server_variable": [
+        "/config_generation"
+      ],
+      "client": {
+        "outcome": "compatible"
+      }
+    },
+    {
+      "name": "status_external",
+      "consumers": [
+        "server",
+        "client"
+      ],
+      "given": {
+        "network_isolation": "required",
+        "transcription": "external"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/v1/status",
+        "headers": [
+          [
+            "Host",
+            "localhost"
+          ]
+        ],
+        "body": {
+          "empty": true
+        }
+      },
+      "response": {
+        "status": 200,
+        "reason": "OK",
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "content-length",
+            "543"
+          ]
+        ],
+        "body": {
+          "hex": "7b226170695f76657273696f6e223a312c227374617465223a2269646c65222c22776f726b6572223a22616273656e74222c226e6574776f726b5f69736f6c6174696f6e223a227265717569726564222c22636f6e6669675f67656e65726174696f6e223a22666978747572652d636f6e6669672d31222c2273657474696e6773223a7b22656469746f725f6d6f6465223a227374616e64617264222c226d6f64656c5f6964223a226f70656e61692f776869737065722d6c617267652d76332d747572626f222c226c616e6775616765223a22656e227d2c227472616e736372697074696f6e223a7b226d6f6465223a2265787465726e616c222c2270726f7669646572223a226f70656e726f75746572227d2c22617564696f223a7b22656e636f64696e67223a226633326c65222c2273616d706c655f726174655f687a223a31363030302c226368616e6e656c73223a317d2c226c696d697473223a7b226a736f6e5f626f64795f6279746573223a36353533362c22726573756c745f626f64795f6279746573223a36353533362c22617564696f5f6279746573223a31393230303030307d2c22646561646c696e6573223a7b2275706c6f61645f73746172745f7365636f6e6473223a352c227265736572766174696f6e5f7365636f6e6473223a3333302c22636f6d7075746174696f6e5f7365636f6e6473223a3132302c22636c69656e745f776169745f7365636f6e6473223a3132357d7d",
+          "json": {
+            "api_version": 1,
+            "state": "idle",
+            "worker": "absent",
+            "network_isolation": "required",
+            "config_generation": "fixture-config-1",
+            "settings": {
+              "editor_mode": "standard",
+              "model_id": "openai/whisper-large-v3-turbo",
+              "language": "en"
+            },
+            "transcription": {
+              "mode": "external",
+              "provider": "openrouter"
             },
             "audio": {
               "encoding": "f32le",
@@ -188,11 +306,11 @@
           ],
           [
             "content-length",
-            "469"
+            "502"
           ]
         ],
         "body": {
-          "hex": "7b226170695f76657273696f6e223a312c227374617465223a2262757379222c22776f726b6572223a2272756e6e696e67222c226e6574776f726b5f69736f6c6174696f6e223a2264697361626c6564222c22636f6e6669675f67656e65726174696f6e223a22666978747572652d636f6e6669672d31222c2273657474696e6773223a7b22656469746f725f6d6f6465223a227374616e64617264222c226d6f64656c5f6964223a227177656e332d6173722d302e3662222c226c616e6775616765223a22656e227d2c22617564696f223a7b22656e636f64696e67223a226633326c65222c2273616d706c655f726174655f687a223a31363030302c226368616e6e656c73223a317d2c226c696d697473223a7b226a736f6e5f626f64795f6279746573223a36353533362c22726573756c745f626f64795f6279746573223a36353533362c22617564696f5f6279746573223a31393230303030307d2c22646561646c696e6573223a7b2275706c6f61645f73746172745f7365636f6e6473223a352c227265736572766174696f6e5f7365636f6e6473223a3333302c22636f6d7075746174696f6e5f7365636f6e6473223a3132302c22636c69656e745f776169745f7365636f6e6473223a3132357d7d",
+          "hex": "7b226170695f76657273696f6e223a312c227374617465223a2262757379222c22776f726b6572223a2272756e6e696e67222c226e6574776f726b5f69736f6c6174696f6e223a2264697361626c6564222c22636f6e6669675f67656e65726174696f6e223a22666978747572652d636f6e6669672d31222c2273657474696e6773223a7b22656469746f725f6d6f6465223a227374616e64617264222c226d6f64656c5f6964223a227177656e332d6173722d302e3662222c226c616e6775616765223a22656e227d2c227472616e736372697074696f6e223a7b226d6f6465223a226c6f63616c227d2c22617564696f223a7b22656e636f64696e67223a226633326c65222c2273616d706c655f726174655f687a223a31363030302c226368616e6e656c73223a317d2c226c696d697473223a7b226a736f6e5f626f64795f6279746573223a36353533362c22726573756c745f626f64795f6279746573223a36353533362c22617564696f5f6279746573223a31393230303030307d2c22646561646c696e6573223a7b2275706c6f61645f73746172745f7365636f6e6473223a352c227265736572766174696f6e5f7365636f6e6473223a3333302c22636f6d7075746174696f6e5f7365636f6e6473223a3132302c22636c69656e745f776169745f7365636f6e6473223a3132357d7d",
           "json": {
             "api_version": 1,
             "state": "busy",
@@ -203,6 +321,9 @@
               "editor_mode": "standard",
               "model_id": "qwen3-asr-0.6b",
               "language": "en"
+            },
+            "transcription": {
+              "mode": "local"
             },
             "audio": {
               "encoding": "f32le",
@@ -918,6 +1039,62 @@
             "request_id": "fixture-request-1",
             "config_generation": "fixture-config-1",
             "model_id": "qwen3-asr-0.6b"
+          }
+        }
+      },
+      "server_variable": [
+        "/request_id",
+        "/config_generation"
+      ],
+      "client": {
+        "outcome": "admitted"
+      }
+    },
+    {
+      "name": "admit_external",
+      "consumers": [
+        "server",
+        "client"
+      ],
+      "given": {
+        "transcription": "external"
+      },
+      "request": {
+        "method": "POST",
+        "target": "/v1/requests",
+        "headers": [
+          [
+            "Host",
+            "localhost"
+          ],
+          [
+            "Content-Length",
+            "0"
+          ]
+        ],
+        "body": {
+          "empty": true
+        }
+      },
+      "response": {
+        "status": 201,
+        "reason": "Created",
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "content-length",
+            "116"
+          ]
+        ],
+        "body": {
+          "hex": "7b22726571756573745f6964223a22666978747572652d726571756573742d31222c22636f6e6669675f67656e65726174696f6e223a22666978747572652d636f6e6669672d31222c226d6f64656c5f6964223a226f70656e61692f776869737065722d6c617267652d76332d747572626f227d",
+          "json": {
+            "request_id": "fixture-request-1",
+            "config_generation": "fixture-config-1",
+            "model_id": "openai/whisper-large-v3-turbo"
           }
         }
       },
@@ -3032,6 +3209,384 @@
       "client": {
         "outcome": "failure",
         "code": "model_missing"
+      }
+    },
+    {
+      "name": "upload_engine_not_installed",
+      "consumers": [
+        "server",
+        "client"
+      ],
+      "given": {
+        "state": "reserved",
+        "engines": "local_only",
+        "transcription": "external"
+      },
+      "request": {
+        "method": "PUT",
+        "target": "/v1/requests/fixture-request-1/audio",
+        "headers": [
+          [
+            "Host",
+            "localhost"
+          ],
+          [
+            "Content-Type",
+            "application/octet-stream"
+          ],
+          [
+            "Transfer-Encoding",
+            "chunked"
+          ]
+        ],
+        "body": {
+          "chunks": [
+            "0000003e000040bf0000803f"
+          ]
+        }
+      },
+      "response": {
+        "status": 503,
+        "reason": "Service Unavailable",
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "content-length",
+            "31"
+          ],
+          [
+            "connection",
+            "close"
+          ]
+        ],
+        "body": {
+          "hex": "7b22636f6465223a22656e67696e655f6e6f745f696e7374616c6c6564227d",
+          "json": {
+            "code": "engine_not_installed"
+          }
+        }
+      },
+      "client": {
+        "outcome": "failure",
+        "code": "engine_not_installed"
+      }
+    },
+    {
+      "name": "upload_credential_unavailable",
+      "consumers": [
+        "server",
+        "client"
+      ],
+      "given": {
+        "state": "reserved",
+        "transcription": "external",
+        "api_key": "missing"
+      },
+      "request": {
+        "method": "PUT",
+        "target": "/v1/requests/fixture-request-1/audio",
+        "headers": [
+          [
+            "Host",
+            "localhost"
+          ],
+          [
+            "Content-Type",
+            "application/octet-stream"
+          ],
+          [
+            "Transfer-Encoding",
+            "chunked"
+          ]
+        ],
+        "body": {
+          "chunks": [
+            "0000003e000040bf0000803f"
+          ]
+        }
+      },
+      "response": {
+        "status": 503,
+        "reason": "Service Unavailable",
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "content-length",
+            "33"
+          ],
+          [
+            "connection",
+            "close"
+          ]
+        ],
+        "body": {
+          "hex": "7b22636f6465223a2263726564656e7469616c5f756e617661696c61626c65227d",
+          "json": {
+            "code": "credential_unavailable"
+          }
+        }
+      },
+      "client": {
+        "outcome": "failure",
+        "code": "credential_unavailable"
+      }
+    },
+    {
+      "name": "upload_external_unreachable",
+      "consumers": [
+        "server",
+        "client"
+      ],
+      "given": {
+        "state": "reserved",
+        "transcription": "external",
+        "provider_reply": "unreachable"
+      },
+      "request": {
+        "method": "PUT",
+        "target": "/v1/requests/fixture-request-1/audio",
+        "headers": [
+          [
+            "Host",
+            "localhost"
+          ],
+          [
+            "Content-Type",
+            "application/octet-stream"
+          ],
+          [
+            "Transfer-Encoding",
+            "chunked"
+          ]
+        ],
+        "body": {
+          "chunks": [
+            "0000003e000040bf0000803f"
+          ]
+        }
+      },
+      "response": {
+        "status": 503,
+        "reason": "Service Unavailable",
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "content-length",
+            "31"
+          ],
+          [
+            "connection",
+            "close"
+          ]
+        ],
+        "body": {
+          "hex": "7b22636f6465223a2265787465726e616c5f756e726561636861626c65227d",
+          "json": {
+            "code": "external_unreachable"
+          }
+        }
+      },
+      "client": {
+        "outcome": "failure",
+        "code": "external_unreachable"
+      }
+    },
+    {
+      "name": "upload_external_unauthorized",
+      "consumers": [
+        "server",
+        "client"
+      ],
+      "given": {
+        "state": "reserved",
+        "transcription": "external",
+        "provider_reply": 401
+      },
+      "request": {
+        "method": "PUT",
+        "target": "/v1/requests/fixture-request-1/audio",
+        "headers": [
+          [
+            "Host",
+            "localhost"
+          ],
+          [
+            "Content-Type",
+            "application/octet-stream"
+          ],
+          [
+            "Transfer-Encoding",
+            "chunked"
+          ]
+        ],
+        "body": {
+          "chunks": [
+            "0000003e000040bf0000803f"
+          ]
+        }
+      },
+      "response": {
+        "status": 502,
+        "reason": "Bad Gateway",
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "content-length",
+            "32"
+          ],
+          [
+            "connection",
+            "close"
+          ]
+        ],
+        "body": {
+          "hex": "7b22636f6465223a2265787465726e616c5f756e617574686f72697a6564227d",
+          "json": {
+            "code": "external_unauthorized"
+          }
+        }
+      },
+      "client": {
+        "outcome": "failure",
+        "code": "external_unauthorized"
+      }
+    },
+    {
+      "name": "upload_external_rejected",
+      "consumers": [
+        "server",
+        "client"
+      ],
+      "given": {
+        "state": "reserved",
+        "transcription": "external",
+        "provider_reply": 429
+      },
+      "request": {
+        "method": "PUT",
+        "target": "/v1/requests/fixture-request-1/audio",
+        "headers": [
+          [
+            "Host",
+            "localhost"
+          ],
+          [
+            "Content-Type",
+            "application/octet-stream"
+          ],
+          [
+            "Transfer-Encoding",
+            "chunked"
+          ]
+        ],
+        "body": {
+          "chunks": [
+            "0000003e000040bf0000803f"
+          ]
+        }
+      },
+      "response": {
+        "status": 502,
+        "reason": "Bad Gateway",
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "content-length",
+            "28"
+          ],
+          [
+            "connection",
+            "close"
+          ]
+        ],
+        "body": {
+          "hex": "7b22636f6465223a2265787465726e616c5f72656a6563746564227d",
+          "json": {
+            "code": "external_rejected"
+          }
+        }
+      },
+      "client": {
+        "outcome": "failure",
+        "code": "external_rejected"
+      }
+    },
+    {
+      "name": "upload_external_failed",
+      "consumers": [
+        "server",
+        "client"
+      ],
+      "given": {
+        "state": "reserved",
+        "transcription": "external",
+        "provider_reply": 500
+      },
+      "request": {
+        "method": "PUT",
+        "target": "/v1/requests/fixture-request-1/audio",
+        "headers": [
+          [
+            "Host",
+            "localhost"
+          ],
+          [
+            "Content-Type",
+            "application/octet-stream"
+          ],
+          [
+            "Transfer-Encoding",
+            "chunked"
+          ]
+        ],
+        "body": {
+          "chunks": [
+            "0000003e000040bf0000803f"
+          ]
+        }
+      },
+      "response": {
+        "status": 502,
+        "reason": "Bad Gateway",
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "content-length",
+            "26"
+          ],
+          [
+            "connection",
+            "close"
+          ]
+        ],
+        "body": {
+          "hex": "7b22636f6465223a2265787465726e616c5f6661696c6564227d",
+          "json": {
+            "code": "external_failed"
+          }
+        }
+      },
+      "client": {
+        "outcome": "failure",
+        "code": "external_failed"
       }
     },
     {

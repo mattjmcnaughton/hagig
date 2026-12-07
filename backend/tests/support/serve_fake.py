@@ -5,7 +5,8 @@ environment. Options: `control_dir` and `manifests` (a directory of
 `<alias>.json` synthetic manifests) (required), `deadlines` (seconds by name),
 `grace_seconds`, `hold_file` (after a stop drains, wait for this file before
 removing the socket), `sandbox_exec` (override, to make isolation unavailable
-on macOS) and `platform`.
+on macOS), `platform`, `api_key` (what the credential store returns for any
+provider; absent means no key) and `engines` (the engines this build carries).
 """
 
 import asyncio
@@ -46,6 +47,8 @@ def main() -> None:
             manifests=lambda model_id: parse_manifest(
                 (manifests / f"{model_id}.json").read_bytes()
             ),
+            read_key=lambda _provider: options.get("api_key"),
+            engines=frozenset(options["engines"]) if "engines" in options else None,
         )
     )
 

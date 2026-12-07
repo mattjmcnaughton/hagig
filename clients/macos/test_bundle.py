@@ -185,12 +185,34 @@ esac
             "Resources/python/lib/python3.12/lib-dynload/_ssl.cpython-312-darwin.so",
             f"{site}/hagig/__init__.py", f"{site}/hagig/_native.cpython-312-darwin.so",
             f"{site}/hagig-0.1.0.dist-info/METADATA", f"{site}/hagig/seatbelt-v1.sb",
+            f"{site}/hagig/build.json",
         ]))
         self.assertEqual((contents / "Resources/LICENSE").read_text(), "MIT License (stand-in)\n")
         self.assertIn(f"uv {SYNC}\npreference=only-managed\n", self.calls())
         # The build never edits the developer's managed interpreter.
         self.assertTrue((self.base / "bin/pip").exists())
         self.assertTrue((self.base / "lib/python3.12/site-packages/pip").is_dir())
+
+    def test_each_build_mode_syncs_its_extras_and_records_its_engines(self):
+        site = "Contents/Resources/python/lib/python3.12/site-packages"
+        for mode, extras, engines in (
+            (None, " --extra qwen3-asr --extra mlx-whisper",
+             ["mlx-whisper", "openai-compatible", "qwen3-asr"]),
+            ("local", " --extra qwen3-asr --extra mlx-whisper", ["mlx-whisper", "qwen3-asr"]),
+            ("remote", "", ["openai-compatible"]),
+        ):
+            with self.subTest(mode=mode):
+                shutil.rmtree(self.mac / ".build", ignore_errors=True)
+                self.log.unlink(missing_ok=True)
+                result = self.run_bundle("build", *([mode] if mode else []))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                sync = next(line for line in self.calls().splitlines()
+                            if line.startswith("uv sync"))
+                self.assertEqual(sync, "uv sync --frozen --no-dev --no-editable "
+                                       f"--refresh-package hagig{extras}")
+                recorded = json.loads((self.output() / site / "hagig/build.json").read_text())
+                self.assertEqual(recorded, {"mode": mode or "full", "engines": engines})
+        self.assertEqual(self.run_bundle("build", "cloud").returncode, 2)
 
     def test_everything_is_signed_inside_out_after_compiling(self):
         self.assertEqual(self.run_bundle().returncode, 0)

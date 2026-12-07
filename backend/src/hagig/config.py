@@ -6,9 +6,12 @@ field and a stable code, never the offending value, an unknown key's name, or
 pydantic's messages (which echo input).
 """
 
+import contextlib
 import platform
+import re
 import tomllib
 import unicodedata
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
@@ -28,6 +31,23 @@ from pydantic_core import PydanticCustomError
 EditorMode = Literal["standard", "vim"]
 ModelId = Literal["qwen3-asr-0.6b", "qwen3-asr-1.7b", "whisper-large-v3-turbo"]
 NetworkIsolation = Literal["required", "disabled"]
+TranscriptionMode = Literal["local", "external"]
+Provider = Literal["openai", "openrouter", "custom"]
+
+# External transcription (opt-in). Both presets take OpenAI's multipart
+# `POST <base>/audio/transcriptions`; only the base and model names differ.
+PROVIDER_BASE_URLS = {
+    "openai": "https://api.openai.com/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
+}
+PROVIDER_DEFAULT_MODELS = {
+    "openai": "gpt-transcribe",
+    "openrouter": "openai/whisper-large-v3-turbo",
+}
+# Plain http is allowed only to this machine, for a self-hosted server.
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+MAX_BASE_URL_CHARS = 2048
+_EXTERNAL_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 
 APPLE_SILICON_ONLY_MODEL_IDS = frozenset({"whisper-large-v3-turbo"})
 
@@ -181,21 +201,124 @@ class ShortcutsConfig(BaseModel):
         return value
 
 
+def _base_url(value: str) -> str:
+    """An HTTPS base URL, or plain HTTP only to this machine (a local server).
+
+    No credentials, query or fragment; a trailing slash is dropped so
+    `<base>/audio/transcriptions` is the only shape a request takes.
+    """
+    url = value.rstrip("/")
+    parts = None
+    with contextlib.suppress(ValueError):
+        split = urllib.parse.urlsplit(url)
+        _ = split.port  # raises on a malformed or out-of-range port
+        parts = split
+    if (
+        parts is None
+        or len(url) > MAX_BASE_URL_CHARS
+        or any(c.isspace() or unicodedata.category(c) == "Cc" for c in url)
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.query
+        or parts.fragment
+        or url.endswith("?")
+        or url.endswith("#")
+        or not (
+            parts.scheme == "https"
+            or (parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS)
+        )
+    ):
+        raise _fail("invalid_value")
+    return url
+
+
+def _external_model(value: str) -> str:
+    if not _EXTERNAL_MODEL.fullmatch(value):
+        raise _fail("invalid_value")
+    return value
+
+
+class TranscriptionConfig(BaseModel):
+    """Where speech is transcribed. `local` (the default) never uploads audio;
+    `external` is the explicit opt-in that sends it to `provider`."""
+
+    model_config = _TABLE
+    mode: TranscriptionMode = "local"
+    provider: Provider = "openai"
+    # Custom only; the presets fix their own.
+    base_url: Annotated[str, AfterValidator(_base_url)] | None = Field(
+        None, validate_default=True
+    )
+    # Optional for presets (their default is used); required for custom.
+    model: Annotated[str, AfterValidator(_external_model)] | None = Field(
+        None, validate_default=True
+    )
+    # Vocabulary leaves the machine only when this is also on.
+    send_vocabulary: bool = False
+
+    @field_validator("base_url", "model")
+    @classmethod
+    def _for_provider(cls, value: str | None, info: ValidationInfo) -> str | None:
+        # `provider` precedes both fields, so it is in `info.data` when valid.
+        provider = info.data.get("provider")
+        if provider == "custom" and value is None:
+            raise _fail("missing")
+        if info.field_name == "base_url" and provider != "custom" and value is not None:
+            # A preset's address is fixed, so a stray one is never silently used.
+            raise _fail("invalid_value")
+        return value
+
+    @property
+    def endpoint(self) -> str:
+        """The base URL requests go to: the preset's, or the custom one."""
+        return self.base_url or PROVIDER_BASE_URLS[self.provider]
+
+    @property
+    def model_name(self) -> str:
+        return self.model or PROVIDER_DEFAULT_MODELS[self.provider]
+
+
 class Config(BaseModel):
     model_config = _TABLE
     editor: EditorConfig = EditorConfig()
-    model: ModelConfig
+    # Required in local mode only (no default model; owner decision 2026-11-10).
+    model: ModelConfig | None = None
     inference: InferenceConfig = InferenceConfig()
     vocabulary: VocabularyConfig = VocabularyConfig()
     shortcuts: ShortcutsConfig = ShortcutsConfig()
+    transcription: TranscriptionConfig = TranscriptionConfig()
 
     @model_validator(mode="before")
     @classmethod
     def _model_table(cls, data: Any) -> Any:
-        # A missing [model] table reports `model.id missing`, not `model missing`.
+        # A missing [model] table reports `model.id missing`, not `model missing`,
+        # unless external mode is chosen, which needs no local model.
         if isinstance(data, dict) and "model" not in data:
-            return {**data, "model": {}}
+            table = data.get("transcription")
+            external = isinstance(table, dict) and table.get("mode") == "external"
+            if not external:
+                return {**data, "model": {}}
         return data
+
+    @property
+    def external(self) -> bool:
+        return self.transcription.mode == "external"
+
+    @property
+    def active_model(self) -> str:
+        """What transcribes: the local model alias, or the external model name."""
+        if self.external:
+            return self.transcription.model_name
+        assert self.model is not None  # required in local mode
+        return self.model.id
+
+    @property
+    def sent_vocabulary(self) -> tuple[str, ...]:
+        """The terms given to whatever transcribes; none leave unless allowed."""
+        if self.external and not self.transcription.send_vocabulary:
+            return ()
+        return tuple(self.vocabulary.terms)
 
 
 @dataclass(frozen=True)

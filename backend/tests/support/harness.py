@@ -89,6 +89,26 @@ class Home:
             f"[vocabulary]\nterms = {json.dumps(terms)}\n"
         )
 
+    def write_external_config(
+        self,
+        provider="custom",
+        base_url=None,
+        model="fixture-stt",
+        send_vocabulary=False,
+        terms=VOCABULARY,
+    ):
+        """External mode, with no [model] table (none is needed)."""
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        lines = ["[transcription]", 'mode = "external"', f'provider = "{provider}"']
+        if base_url is not None:
+            lines.append(f'base_url = "{base_url}"')
+        if model is not None:
+            lines.append(f'model = "{model}"')
+        lines.append(f"send_vocabulary = {'true' if send_vocabulary else 'false'}")
+        self.config_path.write_text(
+            "\n".join(lines) + f"\n[vocabulary]\nterms = {json.dumps(terms)}\n"
+        )
+
     def install_model(self, model_id=MODEL_ID, corrupt=False, version="0" * 32):
         """Publish an installation; `corrupt` flips a byte (same size)."""
         manifest = parse_manifest((self.manifests / f"{model_id}.json").read_bytes())

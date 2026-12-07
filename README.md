@@ -5,8 +5,10 @@
 Hagig is a privacy-first, local voice-to-text app for dictating instructions to
 coding agents. Click the microphone in the macOS menu bar, say what you want, and
 Hagig transcribes it on your Mac. You review and edit the text, copy it, and paste
-it into Ghostty, Amp or any other tool yourself. Audio never leaves your machine,
-and nothing is kept after you dismiss it.
+it into Ghostty, Amp or any other tool yourself. By default audio never leaves
+your machine, and nothing is kept after you dismiss it. An optional, off-by-default
+[external mode](#external-transcription-opt-in) sends recordings to a
+speech-to-text API you choose instead.
 
 > [!WARNING]
 > Hagig is an **experimental development build**, not an accepted alpha. There
@@ -69,6 +71,10 @@ surface appears in a menu-bar popover and follows the system appearance.*
   [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf) or
   [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo)
   (through Apple's MLX). No account, telemetry or upload.
+- **Optional external API.** If you explicitly choose it, Hagig sends each
+  recording to OpenAI, OpenRouter or another OpenAI-compatible
+  `/v1/audio/transcriptions` server instead, with no model download. While it
+  is on, the popover shows an orange **External** badge.
 - **Review before anything leaves Hagig.** The transcript opens in an editor
   (standard or bounded Vim keys). Nothing is pasted or submitted for you.
 - **Vocabulary biasing.** List project names and jargon so they come out right.
@@ -93,7 +99,8 @@ source code character by character.
 - **[just](https://just.systems)**, which runs the build, install and uninstall
   recipes in the repository's `justfile`.
 - About 1.5 GB of disk for the app (it bundles Python, PyTorch and MLX), plus
-  1.5–4 GB for a model.
+  1.5–4 GB for a model. The external-only build (`just build-remote`) is much
+  smaller and needs no model.
 
 ## Installation
 
@@ -120,7 +127,11 @@ just build
 just install
 ```
 
-`just build` writes `clients/macos/.build/Hagig.app`. It downloads the locked
+`just build` writes `clients/macos/.build/Hagig.app` with both local engines
+and the opt-in external mode. `just build-local` leaves external transcription
+out entirely; `just build-remote` leaves out PyTorch, transformers, MLX and
+every local model, for a Mac that will only use an external API. The build
+downloads the locked
 Python packages, which is its only network step, and takes several minutes the
 first time. It uses `/Applications/Xcode_16.4.app` if that exists, otherwise the
 Xcode that `xcode-select -p` shows. To pick one, prefix the command, for example
@@ -235,7 +246,53 @@ just stop
 ```
 
 The app starts it again on the next recording. The bundle's `hagig` helper offers
-`model list`, `model install <id>` and `settings show|set` for scripting.
+`model list`, `model install <id>`, `settings show|set` and `key set|remove` for
+scripting.
+
+### External transcription (opt-in)
+
+Local transcription is the default and needs no account. To use a hosted
+speech-to-text API instead, open **Settings**, choose **External API** under
+Transcription, pick a provider and save an API key. Settings then says, in
+orange, where audio goes; the popover header shows **External · provider**,
+and the menu-bar tooltip says so too.
+
+| Provider | Address | Default model |
+| --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` | `gpt-transcribe` |
+| OpenRouter | `https://openrouter.ai/api/v1` | `openai/whisper-large-v3-turbo` |
+| Custom | any `https://` URL, or `http://` to `localhost`/`127.0.0.1`/`::1` | required |
+
+Hagig sends one `POST <address>/audio/transcriptions` per recording: the
+recording as 16 kHz WAV, the model, `language=en` and, only when **Also send
+vocabulary as a hint** is on, your vocabulary as `prompt`. OpenRouter uses the
+same path as OpenAI; its own format is base64 JSON, but it also accepts this
+OpenAI-style multipart upload (up to 25 MB; five minutes of Hagig audio is
+under 10 MB). Whether a model honours `prompt` depends on the provider.
+
+The API key is stored in your login Keychain (service
+`com.mattjmcnaughton.hagig.api-key`, one item per provider), never in the
+settings file or logs. Settings shows only whether one is saved, with
+**Replace…** and **Remove**. From a terminal:
+
+```sh
+read -rs KEY && printf '%s\n' "$KEY" | hagig key set openrouter; unset KEY
+hagig key remove openrouter
+```
+
+```toml
+[transcription]
+mode = "external"        # default "local"
+provider = "openrouter"  # "openai", "openrouter" or "custom"
+# base_url = "https://example.com/v1"   # custom only
+# model = "openai/whisper-large-v3"     # optional for presets
+send_vocabulary = false  # default; true sends [vocabulary] terms as the prompt
+```
+
+`[model] id` is not needed in external mode. External mode never falls back:
+offline, a refused key or a provider error each ends the recording with its
+own message, and nothing is transcribed on your Mac instead and nothing is
+downloaded. Switch back to **On this Mac** to transcribe locally again.
 
 ### Logs
 
@@ -311,12 +368,20 @@ export PATH="$HOME/Applications/Hagig.app/Contents/Helpers:$PATH"
 
 ## Privacy
 
-Normal dictation works offline, with no telemetry, uploads or automatic
-downloads. Building the app and a model download you confirm are the only steps that use
+In the default local mode, dictation works offline, with no telemetry, uploads
+or automatic downloads. Building the app and a model download you confirm are the only steps that use
 the network. Hagig does not save recordings or transcripts, and keeps your
 vocabulary out of logs and error messages. Inference runs in a separate process
 that the macOS sandbox blocks from the network unless you explicitly disable
 isolation.
+
+In [external mode](#external-transcription-opt-in), which you must choose
+explicitly, each recording's audio (and your vocabulary, only if you also turn
+that on) goes to the provider you configured, under that provider's own
+retention and privacy terms. Transcripts come back from it. Only a separate,
+unsandboxed worker process makes that request, to that one address; the local
+worker and its network sandbox are unchanged. Nothing switches to external mode
+on its own, and it never falls back to it or from it.
 
 What Hagig cannot control: clipboard managers and the apps you paste into may keep
 or transmit the text, and cancelling cannot undo a copy that already happened.

@@ -112,7 +112,8 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         // problem was what the user just went to fix, and Record retries it.
         pageObserver = preferences.$page.receive(on: DispatchQueue.main).sink { [weak self] page in
             guard let self, page == nil,
-                  [.issue(.configuration), .issue(.modelMissing)].contains(presentation.stage) else { return }
+                  case .issue(let issue) = presentation.stage,
+                  issue == .modelMissing || issue.settingsFix else { return }
             presentation.reset()
         }
         // Explicit test/demo mode is never selected by a backend/capture failure.
@@ -151,6 +152,19 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController?.view.window?.makeKey()
     }
 
+    private var statusState = "Ready"
+
+    /// The menu-bar item's tooltip and accessibility value. External mode is
+    /// named here too, not only in the popover.
+    private func labelStatusItem() {
+        let settings = preferences.settings
+        let external = settings?.external == true
+            ? " External API (\(settings?.provider ?? "")): audio leaves this Mac." : ""
+        statusItem.button?.setAccessibilityValue(statusState + external)
+        statusItem.button?.toolTip = synthetic ? "Hagig synthetic demo: \(statusState). Right-click for demo controls."
+            : "Hagig: \(statusState).\(external) Right-click to quit."
+    }
+
     private func reflect(_ stage: DemoStage) {
         followPanel()
         let symbol: String, state: String
@@ -171,9 +185,8 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             image?.isTemplate = false
         }
         statusItem.button?.image = image
-        statusItem.button?.setAccessibilityValue(state)
-        statusItem.button?.toolTip = synthetic ? "Hagig synthetic demo: \(state). Right-click for demo controls."
-            : "Hagig: \(state). Right-click to quit."
+        statusState = state
+        labelStatusItem()
         // The macOS microphone prompt closes the transient popover. Only for the
         // request that showed it, bring back what the user's answer led to: Stop
         // after Allow, or the way to System Settings after Don't Allow. A popover
@@ -289,6 +302,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in
                 guard let self else { return }
                 applyShortcuts(preferences.settings)
+                labelStatusItem()
             }
         copyObserver = presentation.$copied.receive(on: DispatchQueue.main).sink { [weak self] copied in
             guard let self, copied else { return }

@@ -235,7 +235,8 @@ recorded at the end of this section; physical-Mac acceptance is still open.
   `unreachable`; stage: the `DemoIssue` shown). HagigView: `review_dismissed`,
   `review_copy_failed`. Preferences: `settings_saved`, `settings_save_failed`
   (code), `model_download_started` / `_finished` / `_failed` (model alias;
-  failure code).
+  failure code), `api_key_saved` / `api_key_removed` / `api_key_change_failed`
+  (code; never the key or provider).
 - **Tests.** `AppLogTests` (fields, token sanitising, modes 0600/0700, rotation,
   unwritable or symlinked folder, inert). Not yet compiled or run on macOS.
 
@@ -767,3 +768,22 @@ pointer/focus/accessibility routing in the running shell. Run them on macOS,
 inspect Ready then every gallery image, and record/inspect native Standard/Vim
 editing, selection, Copy/Cut, undo, Dismiss and keyboard focus. Second-device
 Universal Clipboard and owner physical-Mac checks remain acceptance gates.
+
+## External transcription (opt-in, 2026-12-07)
+
+Settings' Transcription section chooses On this Mac (default) or External API
+(provider, Custom base URL, model, Also send vocabulary, API key status with
+Replace…/Remove). Keys go to `hagig key set <provider>` on stdin and are never
+held by the app; `settings show` reports only `api_keys` booleans, `engines`
+and `presets`. While external mode is on, the header shows an orange
+**External · provider** badge (from the settings file when idle, the status
+`transcription` field during a request) and the menu-bar tooltip and
+accessibility value say audio leaves this Mac. New issues: `engineNotInstalled`,
+`externalKey`, `externalUnreachable`, `externalFailed`, each offering Open
+Settings; none falls back. Hosted run, 2026-12-07, Amp Mac satellite (macOS
+27.2 arm64 VM, Xcode 27.2): `swift build` and `swift test` (74 run, 3 skipped,
+0 failures); `HagigScreenshots states` rendered 60 PNGs including
+`readyExternal`, `fallbackExternal`, `settingsExternal` and the four new
+issues, inspected in light and dark; the `just build-remote` app, launched with
+an OpenRouter key in the Keychain, showed the badge and Settings' saved key
+(synthetic clicks; no microphone recording). Not physical-Mac evidence.

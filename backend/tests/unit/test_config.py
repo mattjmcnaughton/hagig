@@ -414,3 +414,99 @@ def test_issue_rendering(tmp_path):
         load(tmp_path, '[editor]\nmode = "x"\n')
     assert error.value.issues == (ConfigIssue("editor.mode", "invalid_value"),)
     assert str(error.value) == "config_invalid: editor.mode invalid_value"
+
+
+# External transcription (opt-in)
+
+
+def test_transcription_defaults_to_local_and_still_needs_a_model(tmp_path):
+    config = load(tmp_path, MODEL)
+    assert config.transcription.mode == "local"
+    assert not config.external
+    assert config.transcription.send_vocabulary is False
+    assert issues(tmp_path, '[model]\n[transcription]\nmode = "local"\n') == [
+        ("model.id", "missing")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("provider", "endpoint", "model"),
+    [
+        ("openai", "https://api.openai.com/v1", "gpt-transcribe"),
+        ("openrouter", "https://openrouter.ai/api/v1", "openai/whisper-large-v3-turbo"),
+    ],
+)
+def test_external_presets_need_no_local_model(tmp_path, provider, endpoint, model):
+    path = tmp_path / "config.toml"
+    path.write_text(f'[transcription]\nmode = "external"\nprovider = "{provider}"\n')
+    config = load_config(path, apple_silicon=False)
+    assert config.model is None
+    assert (config.transcription.endpoint, config.active_model) == (endpoint, model)
+
+
+def test_vocabulary_leaves_only_when_allowed(tmp_path):
+    terms = '[vocabulary]\nterms = ["Hagig"]\n'
+    local = load(tmp_path, terms + MODEL)
+    assert local.sent_vocabulary == ("Hagig",)
+    external = '[transcription]\nmode = "external"\n'
+    assert load(tmp_path, terms + external).sent_vocabulary == ()
+    allowed = external + "send_vocabulary = true\n"
+    assert load(tmp_path, terms + allowed).sent_vocabulary == ("Hagig",)
+
+
+@pytest.mark.parametrize(
+    ("base_url", "valid"),
+    [
+        ("https://stt.example.com/v1", True),
+        ("https://stt.example.com:8443/v1/", True),
+        ("http://127.0.0.1:8080/v1", True),
+        ("http://localhost/v1", True),
+        ("http://[::1]:9000/v1", True),
+        ("http://stt.example.com/v1", False),
+        ("http://127.0.0.1.example.com/v1", False),
+        ("https://user:pass@stt.example.com/v1", False),
+        ("https://stt.example.com/v1?key=x", False),
+        ("https://stt.example.com/v1#x", False),
+        ("ftp://stt.example.com", False),
+        ("https://", False),
+        ("https://stt.example.com:99999/v1", False),
+        ("https://stt example.com/v1", False),
+    ],
+)
+def test_custom_base_url_is_https_or_loopback_http(tmp_path, base_url, valid):
+    text = (
+        '[transcription]\nmode = "external"\nprovider = "custom"\n'
+        f'base_url = "{base_url}"\nmodel = "m"\n'
+    )
+    path = write(tmp_path, text)
+    if valid:
+        config = load_config(path, apple_silicon=False)
+        assert config.transcription.endpoint == base_url.rstrip("/")
+    else:
+        assert issues(tmp_path, text) == [("transcription.base_url", "invalid_value")]
+
+
+def test_custom_needs_url_and_model_and_presets_refuse_a_url(tmp_path):
+    custom = '[transcription]\nmode = "external"\nprovider = "custom"\n'
+    assert issues(tmp_path, custom) == [
+        ("transcription.base_url", "missing"),
+        ("transcription.model", "missing"),
+    ]
+    preset = '[transcription]\nprovider = "openai"\nbase_url = "https://x.example"\n'
+    assert issues(tmp_path, preset) == [("transcription.base_url", "invalid_value")]
+
+
+@pytest.mark.parametrize(
+    ("table", "expected"),
+    [
+        ('mode = "cloud"', ("transcription.mode", "invalid_value")),
+        ('provider = "azure"', ("transcription.provider", "invalid_value")),
+        ('model = "has space"', ("transcription.model", "invalid_value")),
+        ('send_vocabulary = "yes"', ("transcription.send_vocabulary", "invalid_type")),
+        ('api_key = "sk-SENTINEL"', ("transcription", "unknown_key")),
+    ],
+)
+def test_transcription_errors_name_the_field_never_the_value(tmp_path, table, expected):
+    found = issues(tmp_path, f"[transcription]\n{table}\n")
+    assert found == [expected]
+    assert "SENTINEL" not in str(found)
