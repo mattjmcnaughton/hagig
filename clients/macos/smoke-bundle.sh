@@ -21,10 +21,6 @@ interpreter=$1
 site="$contents/Resources/python/lib/${interpreter##*/}/site-packages"
 [ -d "$site" ] || fail 'no site-packages beside the interpreter'
 wav="$root/backend/tests/fixtures/speech.wav"
-# The build mode bundle.sh recorded (full, local or remote).
-mode=$(plutil -extract mode raw -o - "$site/hagig/build.json") || fail 'no hagig/build.json build mode'
-case "$mode" in full|local|remote) ;; *) fail "unknown build mode $mode" ;; esac
-echo "Build mode: $mode"
 
 echo '== Static: signatures, architectures, loader paths, checkout references'
 plutil -lint "$contents/Info.plist"
@@ -75,6 +71,11 @@ found=$?
 set -e
 [ "$found" = 1 ] || fail "bundle names the checkout path (grep $found): ${references//"$app"\//}"
 echo 'No Resources or Helpers file names the checkout path.'
+# The build mode bundle.sh recorded (full, local or remote); read after the
+# static checks so a bundle without the package fails them for that reason.
+mode=$(plutil -extract mode raw -o - "$site/hagig/build.json") || fail 'no hagig/build.json build mode'
+case "$mode" in full|local|remote) ;; *) fail "unknown build mode $mode" ;; esac
+echo "Build mode: $mode"
 
 scratch=$(mktemp -d /private/tmp/hagig-smoke.XXXXXX)
 started=
