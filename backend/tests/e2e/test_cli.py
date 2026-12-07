@@ -555,10 +555,17 @@ def test_settings_set_switches_to_external_and_back_without_a_model_download(hom
 
 def test_key_commands_refuse_without_a_keychain_and_never_echo_the_key(home):
     secret = "sk-or-v1-SENTINEL-not-a-real-key-0123456789"
-    for args, stdin in (
-        (("key", "set", "openrouter"), secret.encode()),
-        (("key", "remove", "openrouter"), b""),
-    ):
+    # On macOS these would reach the real login Keychain; the stand-in
+    # `security` in tests/integration/test_credentials.py covers that path.
+    without_keychain = (
+        ()
+        if sys.platform == "darwin"
+        else (
+            (("key", "set", "openrouter"), secret.encode()),
+            (("key", "remove", "openrouter"), b""),
+        )
+    )
+    for args, stdin in without_keychain:
         result = subprocess.run(
             [HAGIG, *args], env=home.env, input=stdin, capture_output=True, timeout=60
         )
