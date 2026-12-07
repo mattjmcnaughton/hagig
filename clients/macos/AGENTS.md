@@ -65,10 +65,11 @@ an explicit test-only HTTP/1.1 peer on a real Unix socket that serves
 checkout, never copied into Swift): every client exchange, disconnects, the 5 s
 exchange bound, a six-second result, runtime-path rules and both cancel orderings
 at the delivery boundary. They use no personal audio/text.
-Ready proof remains two shared-view PNGs; the representative gallery is 46 images
-(23 states × light/dark): ready, awaiting admission, recording, near limit,
-transcribing, fallback, copied, cancelled, no speech, the nine issues, and the
-setup pages (models, model consent, downloading, failed download, settings).
+Ready proof remains two shared-view PNGs; the representative gallery is 60 images
+(30 states × light/dark): ready, awaiting admission, recording, near limit,
+transcribing, fallback, copied, cancelled, no speech, the thirteen issues, the
+setup pages (models, model consent, downloading, failed download, settings) and
+the external-mode states (ready, fallback, settings).
 Inspect Ready before every representative image, then execute AX/keyboard/pointer
 checks and inspect a complete moving-pointer clip. Hosted checks never establish
 physical microphone/TCC/grant-denial-rebuild, real inference or second-device
@@ -654,7 +655,7 @@ microphone.
    inspect new artifacts before accepting the broader evidence set.
 4. After the proof render/upload succeeds, the same normal CI job runs
    `swift run --skip-build HagigScreenshots states state-captures` and uploads the
-   bounded 46-image gallery separately. Inspect the Ready proof first, then every
+   bounded 60-image gallery separately. Inspect the Ready proof first, then every
    gallery image before merging. This needs no manual dispatch. The workflow
    collects the gallery automatically; human inspection remains a merge gate.
 5. Optional reruns remain manual in `macos-screenshots.yml`. GitHub requires
@@ -664,9 +665,9 @@ microphone.
    implementation. Obtain explicit dispatch permission. `scenario=proof` remains
    available for a small rerun; it is not the bootstrap path.
    Manual dispatch is not authorized for this initial PR verification.
-6. Expect 46 gallery PNGs: ready, awaiting admission, recording, near limit,
-   transcribing, fallback, copied, cancelled, no speech, nine issue states and
-   five setup pages, each light/dark. Inspect every image. Copy/Dismiss must fit, fallback must show
+6. Expect 60 gallery PNGs: ready, awaiting admission, recording, near limit,
+   transcribing, fallback, copied, cancelled, no speech, thirteen issue states,
+   six setup pages and the external ready and fallback states, each light/dark. Inspect every image. Copy/Dismiss must fit, fallback must show
    only the synthetic fixture, recording must have no transcript, and errors must
    provide a recovery path. Share the final inspected images in the report.
 
