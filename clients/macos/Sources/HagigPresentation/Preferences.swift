@@ -118,11 +118,36 @@ public struct StoredSettings: Equatable, Sendable, Codable {
     }
 }
 
-/// A preset provider's fixed address and default model, as the backend reports them.
+/// A preset provider's fixed address, default model and suggested models, as
+/// the backend reports them. `models` is empty from a helper that predates them.
 public struct ProviderPreset: Equatable, Sendable, Decodable {
     public let baseUrl: String
     public let model: String
-    public init(baseUrl: String, model: String) { self.baseUrl = baseUrl; self.model = model }
+    public let models: [PresetModel]
+    public init(baseUrl: String, model: String, models: [PresetModel] = []) {
+        self.baseUrl = baseUrl; self.model = model; self.models = models
+    }
+
+    public init(from decoder: Decoder) throws {
+        enum Keys: String, CodingKey { case baseUrl, model, models }
+        let values = try decoder.container(keyedBy: Keys.self)
+        self.init(baseUrl: try values.decode(String.self, forKey: .baseUrl),
+                  model: try values.decode(String.self, forKey: .model),
+                  models: try values.decodeIfPresent([PresetModel].self, forKey: .models) ?? [])
+    }
+}
+
+/// A model Settings suggests for a preset provider.
+public struct PresetModel: Equatable, Sendable, Decodable, Identifiable {
+    public let id: String
+    public let name: String
+    /// Whether the model uses the vocabulary sent as `prompt`: `used`,
+    /// `ignored`, or `some_providers` (only some of OpenRouter's providers for
+    /// it pass the prompt on). Any other value counts as not known.
+    public let vocabulary: String
+    public init(id: String, name: String, vocabulary: String) {
+        self.id = id; self.name = name; self.vocabulary = vocabulary
+    }
 }
 
 /// Everything set up from the popover: the model registry with one explicit

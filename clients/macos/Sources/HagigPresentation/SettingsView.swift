@@ -52,6 +52,11 @@ struct SettingsView: View {
         var baseURL: String
         var externalModel: String
         var sendVocabulary: Bool
+        /// Other… chosen in the model menu, before a name is typed.
+        var otherModel = false
+
+        /// The model menu's tag for a model name typed by hand.
+        static let other = "\u{1}other"
 
         init(_ stored: StoredSettings?, fallbackModel: String?) {
             modelID = stored?.modelId ?? fallbackModel ?? ""
@@ -84,13 +89,43 @@ struct SettingsView: View {
                                   externalModel: model.isEmpty ? nil : model, sendVocabulary: sendVocabulary)
         }
 
-        /// Local needs a model; Custom needs an address and a model. The
-        /// backend validates the values themselves.
+        /// Local needs a model; Custom, and Other…, need a model name, and
+        /// Custom an address too. The backend validates the values themselves.
         var transcriptionReady: Bool {
             guard external else { return !modelID.isEmpty }
-            guard provider == "custom" else { return true }
-            return !baseURL.trimmingCharacters(in: .whitespaces).isEmpty
-                && !externalModel.trimmingCharacters(in: .whitespaces).isEmpty
+            let named = !externalModel.trimmingCharacters(in: .whitespaces).isEmpty
+            guard provider == "custom" else { return !otherModel || named }
+            return !baseURL.trimmingCharacters(in: .whitespaces).isEmpty && named
+        }
+
+        /// A new provider starts from its default model: a model name from
+        /// one provider means nothing, or something else, at another.
+        mutating func choose(provider: String) {
+            guard provider != self.provider else { return }
+            self.provider = provider
+            externalModel = ""
+            otherModel = false
+        }
+
+        /// The model menu's selection: a suggested model's ID, or `other` for
+        /// a name that is not one of them (so existing files keep theirs).
+        func modelChoice(_ preset: ProviderPreset) -> String {
+            let model = externalModel.trimmingCharacters(in: .whitespaces)
+            if otherModel || !(model.isEmpty || preset.models.contains { $0.id == model }) { return Self.other }
+            return model.isEmpty ? preset.model : model
+        }
+
+        /// Choosing the default clears the name, so the file follows the preset.
+        mutating func choose(model: String, preset: ProviderPreset) {
+            otherModel = model == Self.other
+            if !otherModel { externalModel = model == preset.model ? "" : model }
+        }
+
+        /// The chosen suggestion, if one is chosen; nil for Other… and Custom.
+        func suggestion(_ preset: ProviderPreset?) -> PresetModel? {
+            guard provider != "custom", let preset else { return nil }
+            let choice = modelChoice(preset)
+            return preset.models.first { $0.id == choice }
         }
 
         /// All four parse and differ pairwise, as the backend requires.
@@ -141,6 +176,10 @@ struct SettingsView: View {
                     .padding(4)
                     .background(HagigView.panel, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .accessibilityLabel("Vocabulary, one term per line")
+                if let unused = vocabularyUnused {
+                    Text(unused).font(.system(size: 11)).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if !draft.external {
                 VStack(alignment: .leading, spacing: 4) {
@@ -228,7 +267,7 @@ struct SettingsView: View {
             Text("This build does not include external transcription.")
                 .font(.system(size: 11)).foregroundStyle(.orange)
         }
-        Picker("Provider", selection: $draft.provider) {
+        Picker("Provider", selection: Binding(get: { draft.provider }, set: { draft.choose(provider: $0) })) {
             ForEach(Self.providers, id: \.0) { Text($0.1).tag($0.0) }
         }
         .onChange(of: draft.provider) { _ in enteringKey = false; newKey = "" }
@@ -237,14 +276,87 @@ struct SettingsView: View {
                 .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
                 .autocorrectionDisabled().accessibilityLabel("Base URL")
         }
-        HStack(spacing: 8) {
-            Text("Model").frame(width: 52, alignment: .leading)
-            TextField(preset?.model ?? "Model name", text: $draft.externalModel)
-                .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
-                .autocorrectionDisabled().accessibilityLabel("External model")
-        }
+        externalModel(draft.provider == "custom" ? nil : preset)
         Toggle("Also send vocabulary as a hint", isOn: $draft.sendVocabulary).toggleStyle(.checkbox)
+        if let note = vocabularyNote(draft.suggestion(preset)) {
+            Text(note.text).font(.system(size: 11)).foregroundStyle(note.warning ? Color.orange : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         apiKey
+    }
+
+    /// A menu of the provider's suggested models plus Other…, which types any
+    /// name; a plain name field for Custom or a helper without suggestions.
+    @ViewBuilder private func externalModel(_ preset: ProviderPreset?) -> some View {
+        if let preset, !preset.models.isEmpty {
+            let choice = draft.modelChoice(preset)
+            HStack(spacing: 8) {
+                Text("Model").frame(width: 52, alignment: .leading)
+                Picker("Model", selection: Binding(get: { choice },
+                                                   set: { draft.choose(model: $0, preset: preset) })) {
+                    ForEach(preset.models) { Text($0.name).tag($0.id) }
+                    Divider()
+                    Text("Other…").tag(Draft.other)
+                }
+                .labelsHidden().accessibilityLabel("External model")
+            }
+            Group {
+                if choice == Draft.other {
+                    TextField("Model ID, such as \(preset.model)", text: $draft.externalModel)
+                        .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
+                        .autocorrectionDisabled().accessibilityLabel("Other model ID")
+                } else {
+                    let isDefault = choice == preset.model
+                    // "· default" only where it fits on the ID's line.
+                    ViewThatFits(in: .horizontal) {
+                        Text(isDefault ? "\(choice) · default" : choice).lineLimit(1)
+                        Text(choice)
+                    }
+                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Model ID: \(choice)\(isDefault ? ", the default" : "")")
+                }
+            }
+            .padding(.leading, 60)
+        } else {
+            HStack(spacing: 8) {
+                Text("Model").frame(width: 52, alignment: .leading)
+                TextField(preset?.model ?? "Model name", text: $draft.externalModel)
+                    .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
+                    .autocorrectionDisabled().accessibilityLabel("External model")
+            }
+        }
+    }
+
+    /// Whether the chosen model uses the vocabulary, from the backend's
+    /// suggestions; a name typed by hand is not known. A warning only while
+    /// the vocabulary is being sent.
+    private func vocabularyNote(_ model: PresetModel?) -> (text: String, warning: Bool)? {
+        let sending = draft.sendVocabulary
+        let unknown = sending ? ("Hagig can't tell whether this model uses the vocabulary.", false) : nil
+        guard let model else { return unknown }
+        switch model.vocabulary {
+        case "used":
+            return ("\(model.name) uses the vocabulary as a hint.", false)
+        case "ignored":
+            return (sending ? "\(model.name) ignores the vocabulary: it is uploaded but not used."
+                            : "\(model.name) does not use the vocabulary.", sending)
+        case "some_providers":
+            return ("\(model.name) uses the vocabulary only when \(providerName(draft.provider)) routes the recording to a provider that accepts it.", sending)
+        default:
+            return unknown
+        }
+    }
+
+    /// Under the vocabulary: why External API will not use it, if it won't.
+    private var vocabularyUnused: String? {
+        guard draft.external else { return nil }
+        guard draft.sendVocabulary else { return "Not sent to the External API while Also send vocabulary as a hint is off." }
+        if let model = draft.suggestion(preferences.presets[draft.provider]), model.vocabulary == "ignored" {
+            return "Not used: \(model.name) ignores the vocabulary."
+        }
+        return nil
     }
 
     /// Only whether a key is saved; Replace and Remove apply at once, through

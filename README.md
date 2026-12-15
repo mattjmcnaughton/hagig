@@ -270,6 +270,24 @@ same path as OpenAI; its own format is base64 JSON, but it also accepts this
 OpenAI-style multipart upload (up to 25 MB; five minutes of Hagig audio is
 under 10 MB). Whether a model honours `prompt` depends on the provider.
 
+Settings' **Model** menu suggests a few models per provider and says under
+**Also send vocabulary as a hint** whether the chosen one uses the vocabulary.
+**Other…** takes any model name the provider accepts, and a name already in
+the settings file that is not a suggestion stays as written.
+
+| Provider | Suggested model | Uses the vocabulary |
+| --- | --- | --- |
+| OpenAI | `gpt-transcribe` (default) | yes |
+| OpenRouter | `openai/whisper-large-v3-turbo` (default) | only when OpenRouter routes it to Groq |
+| OpenRouter | `openai/gpt-transcribe` | yes |
+| OpenRouter | `microsoft/mai-transcribe-2.5` | no |
+| OpenRouter | `mistralai/voxtral-mini-transcribe-3-0` | no |
+
+OpenRouter passes `prompt` on only to OpenAI, Azure OpenAI, Groq, Together
+and Alibaba endpoints; most other models take `keyterms[]`, which Hagig does
+not send. OpenAI's older transcription models shut down on 26 February 2027,
+so only `gpt-transcribe` is suggested for it.
+
 The API key is stored in your login Keychain (service
 `com.mattjmcnaughton.hagig.api-key`, one item per provider), never in the
 settings file or logs. Settings shows only whether one is saved, with

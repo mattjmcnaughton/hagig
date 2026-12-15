@@ -217,7 +217,7 @@ final class PreferencesTests: XCTestCase {
 
     func testExternalSettingsRoundTripAndClearTheCustomAddress() async throws {
         let helper = ScriptedHelper()
-        helper.shown = #"{"path":"/x/config.toml","exists":true,"issue":null,"settings":{"model_id":null,"editor_mode":"standard","network_isolation":"required","vocabulary":["Hagig"],"transcription_mode":"external","provider":"custom","base_url":"http://127.0.0.1:8000/v1","external_model":"whisper-1","send_vocabulary":true},"api_keys":{"openai":false,"openrouter":true,"custom":false},"engines":["openai-compatible"],"presets":{"openrouter":{"base_url":"https://openrouter.ai/api/v1","model":"openai/whisper-large-v3-turbo"}}}"#
+        helper.shown = #"{"path":"/x/config.toml","exists":true,"issue":null,"settings":{"model_id":null,"editor_mode":"standard","network_isolation":"required","vocabulary":["Hagig"],"transcription_mode":"external","provider":"custom","base_url":"http://127.0.0.1:8000/v1","external_model":"whisper-1","send_vocabulary":true},"api_keys":{"openai":false,"openrouter":true,"custom":false},"engines":["openai-compatible"],"presets":{"openai":{"base_url":"https://api.openai.com/v1","model":"gpt-transcribe"},"openrouter":{"base_url":"https://openrouter.ai/api/v1","model":"openai/whisper-large-v3-turbo","models":[{"id":"openai/whisper-large-v3-turbo","name":"Whisper large-v3 turbo","vocabulary":"some_providers"},{"id":"microsoft/mai-transcribe-2.5","name":"MAI-Transcribe 2.5","vocabulary":"ignored"}]}}}"#
         let preferences = Preferences(run: helper.run)
         preferences.loadSettings()
         await settle { preferences.settings != nil }
@@ -231,6 +231,9 @@ final class PreferencesTests: XCTestCase {
         XCTAssertFalse(preferences.hasLocalEngine, "a remote-only build has no on-device engine")
         XCTAssertTrue(preferences.hasRemoteEngine)
         XCTAssertEqual(preferences.presets["openrouter"]?.model, "openai/whisper-large-v3-turbo")
+        XCTAssertEqual(preferences.presets["openrouter"]?.models.last,
+                       PresetModel(id: "microsoft/mai-transcribe-2.5", name: "MAI-Transcribe 2.5", vocabulary: "ignored"))
+        XCTAssertEqual(preferences.presets["openai"]?.models, [], "a helper without suggestions still loads")
         // Moving to a preset sends explicit nulls, so the file's custom address is
         // cleared (a preset refuses one), and no model_id at all.
         var preset = loaded
@@ -245,6 +248,39 @@ final class PreferencesTests: XCTestCase {
         XCTAssertNil(sent["model_id"])
         XCTAssertEqual(sent["transcription_mode"] as? String, "external")
         XCTAssertEqual(sent["send_vocabulary"] as? Bool, true)
+    }
+
+    func testModelMenuKeepsATypedModelAndSavesTheDefaultAsNoModel() {
+        let preset = ProviderPreset(baseUrl: "https://openrouter.ai/api/v1", model: "openai/whisper-large-v3-turbo",
+                                    models: [PresetModel(id: "openai/whisper-large-v3-turbo", name: "Whisper large-v3 turbo",
+                                                         vocabulary: "some_providers"),
+                                             PresetModel(id: "microsoft/mai-transcribe-2.5", name: "MAI-Transcribe 2.5",
+                                                         vocabulary: "ignored")])
+        func draft(_ model: String?) -> SettingsView.Draft {
+            SettingsView.Draft(StoredSettings(modelId: nil, transcriptionMode: "external", provider: "openrouter",
+                                              externalModel: model), fallbackModel: nil)
+        }
+        // A model from an existing file that is not suggested stays as typed.
+        var typed = draft("acme/whisper-x")
+        XCTAssertEqual(typed.modelChoice(preset), SettingsView.Draft.other)
+        XCTAssertNil(typed.suggestion(preset))
+        XCTAssertEqual(typed.stored.externalModel, "acme/whisper-x")
+        // No model is the default; a suggestion by name is that suggestion.
+        XCTAssertEqual(draft(nil).suggestion(preset)?.vocabulary, "some_providers")
+        XCTAssertEqual(draft("microsoft/mai-transcribe-2.5").suggestion(preset)?.vocabulary, "ignored")
+        // Choosing the default writes no model, so the file follows the preset.
+        typed.choose(model: "openai/whisper-large-v3-turbo", preset: preset)
+        XCTAssertNil(typed.stored.externalModel)
+        // Other… needs a name before Save; a suggested name typed there stays Other….
+        typed.choose(model: SettingsView.Draft.other, preset: preset)
+        XCTAssertFalse(typed.transcriptionReady)
+        typed.externalModel = "microsoft/mai-transcribe-2.5"
+        XCTAssertTrue(typed.transcriptionReady)
+        XCTAssertEqual(typed.modelChoice(preset), SettingsView.Draft.other)
+        // Another provider starts from its own default.
+        typed.choose(provider: "openai")
+        XCTAssertNil(typed.stored.externalModel)
+        XCTAssertFalse(typed.otherModel)
     }
 
     func testSettingsFromAHelperBeforeExternalModeAreLocal() async {

@@ -21,11 +21,23 @@ struct Screenshots {
             ["ready", "readyExternal", "awaitingAdmission", "awaitingAdmissionExternal", "recording", "nearLimit", "transcribing", "fallback",
              "fallbackExternal", "copied", "cancelled", "noSpeech"] + DemoIssue.allCases.map(\.rawValue) + pages
         // External mode as `hagig settings show` reports it; synthetic, no key.
-        let presets = ["openai": ProviderPreset(baseUrl: "https://api.openai.com/v1", model: "gpt-transcribe"),
+        let presets = ["openai": ProviderPreset(baseUrl: "https://api.openai.com/v1", model: "gpt-transcribe",
+                                                models: [PresetModel(id: "gpt-transcribe", name: "GPT Transcribe", vocabulary: "used")]),
                        "openrouter": ProviderPreset(baseUrl: "https://openrouter.ai/api/v1",
-                                                    model: "openai/whisper-large-v3-turbo")]
+                                                    model: "openai/whisper-large-v3-turbo",
+                                                    models: [PresetModel(id: "openai/whisper-large-v3-turbo", name: "Whisper large-v3 turbo",
+                                                                         vocabulary: "some_providers"),
+                                                             PresetModel(id: "openai/gpt-transcribe", name: "GPT Transcribe", vocabulary: "used"),
+                                                             PresetModel(id: "microsoft/mai-transcribe-2.5", name: "MAI-Transcribe 2.5",
+                                                                         vocabulary: "ignored"),
+                                                             PresetModel(id: "mistralai/voxtral-mini-transcribe-3-0",
+                                                                         name: "Voxtral Mini Transcribe 3", vocabulary: "ignored")])]
         let externalSettings = StoredSettings(modelId: nil, vocabulary: ["Hagig", "Ghostty", "Qwen"],
                                               transcriptionMode: "external", provider: "openrouter")
+        // Settings with a suggested model that ignores the vocabulary it is sent.
+        var ignoringModel = externalSettings
+        ignoringModel.externalModel = "microsoft/mai-transcribe-2.5"
+        ignoringModel.sendVocabulary = true
         let externalIssues: Set<DemoIssue> = [.externalKey, .externalUnreachable, .externalFailed]
         // Fixed synthetic inputs: a clock, a model alias, helper, settings and
         // logs paths and a loudness curve. None is a measurement, a recording or a real path.
@@ -66,7 +78,8 @@ struct Screenshots {
                                     logsDir: "/Users/you/.local/state/hagig/logs")
             case "settingsExternal", "settingsShortScreen": // short screen: the page scrolls
                 preferences.preview(page: .settings, models: registry(installed: []), configured: nil,
-                                    settings: externalSettings, settingsPath: "/Users/you/.config/hagig/config.toml",
+                                    settings: name == "settingsExternal" ? ignoringModel : externalSettings,
+                                    settingsPath: "/Users/you/.config/hagig/config.toml",
                                     logsDir: "/Users/you/.local/state/hagig/logs",
                                     apiKeys: ["openai": false, "openrouter": true, "custom": false],
                                     engines: ["mlx-whisper", "openai-compatible", "qwen3-asr"], presets: presets)

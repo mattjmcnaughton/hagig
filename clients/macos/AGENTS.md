@@ -778,7 +778,14 @@ Settings' Transcription section chooses On this Mac (default) or External API
 (provider, Custom base URL, model, Also send vocabulary, API key status with
 Replace…/Remove). Keys go to `hagig key set <provider>` on stdin and are never
 held by the app; `settings show` reports only `api_keys` booleans, `engines`
-and `presets`. While external mode is on, the header shows an orange
+and `presets`. Each preset's `models` (backend `config.PROVIDER_MODELS`) fill
+the Model menu with Other… for any typed name; a saved name that is not a
+suggestion opens as Other…, choosing the default saves no `model`, and a new
+provider starts from its default. Each suggestion's `vocabulary` (`used`,
+`ignored`, `some_providers`) drives the note under Also send vocabulary
+(orange only while sending) and, in external mode, a line under the
+vocabulary editor when the terms will not be used. Custom and a helper
+without `models` keep the plain name field. While external mode is on, the header shows an orange
 **External · provider** badge (from the settings file when idle, the status
 `transcription` field during a request) and the menu-bar tooltip and
 accessibility value say audio leaves this Mac. New issues: `engineNotInstalled`,

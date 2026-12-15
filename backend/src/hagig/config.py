@@ -44,6 +44,38 @@ PROVIDER_DEFAULT_MODELS = {
     "openai": "gpt-transcribe",
     "openrouter": "openai/whisper-large-v3-turbo",
 }
+# Whether a model uses the vocabulary Hagig sends as `prompt`: "used",
+# "ignored", or "some_providers" when OpenRouter routes the model to several
+# providers and only some pass `prompt` on (OpenAI, Azure OpenAI, Groq,
+# Together and Alibaba endpoints do; others take `keyterms[]`, never sent).
+VocabularyUse = Literal["used", "ignored", "some_providers"]
+
+
+@dataclass(frozen=True)
+class PresetModel:
+    id: str
+    name: str
+    vocabulary: VocabularyUse
+
+
+# Suggestions for Settings, default first; any other model name still works.
+# OpenAI's other transcription models shut down on 2027-02-26.
+PROVIDER_MODELS: dict[str, tuple[PresetModel, ...]] = {
+    "openai": (PresetModel("gpt-transcribe", "GPT Transcribe", "used"),),
+    "openrouter": (
+        # DeepInfra, PrimeIntellect or Groq; only Groq passes `prompt` on.
+        PresetModel(
+            "openai/whisper-large-v3-turbo", "Whisper large-v3 turbo", "some_providers"
+        ),
+        PresetModel("openai/gpt-transcribe", "GPT Transcribe", "used"),
+        PresetModel("microsoft/mai-transcribe-2.5", "MAI-Transcribe 2.5", "ignored"),
+        PresetModel(
+            "mistralai/voxtral-mini-transcribe-3-0",
+            "Voxtral Mini Transcribe 3",
+            "ignored",
+        ),
+    ),
+}
 # Plain http is allowed only to this machine, for a self-hosted server.
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 MAX_BASE_URL_CHARS = 2048

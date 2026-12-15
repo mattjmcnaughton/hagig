@@ -3,6 +3,8 @@ from pydantic import ValidationError
 
 from hagig.config import (
     MAX_CONFIG_BYTES,
+    PROVIDER_DEFAULT_MODELS,
+    PROVIDER_MODELS,
     Config,
     ConfigError,
     ConfigIssue,
@@ -442,6 +444,20 @@ def test_external_presets_need_no_local_model(tmp_path, provider, endpoint, mode
     config = load_config(path, apple_silicon=False)
     assert config.model is None
     assert (config.transcription.endpoint, config.active_model) == (endpoint, model)
+
+
+@pytest.mark.parametrize("provider", sorted(PROVIDER_MODELS))
+def test_suggested_models_load_and_start_with_the_default(tmp_path, provider):
+    # Settings offers these by name; each must save as `model =`.
+    suggested = PROVIDER_MODELS[provider]
+    assert suggested[0].id == PROVIDER_DEFAULT_MODELS[provider]
+    for model in suggested:
+        config = load(
+            tmp_path,
+            f'[transcription]\nmode = "external"\nprovider = "{provider}"\n'
+            f'model = "{model.id}"\n',
+        )
+        assert config.active_model == model.id
 
 
 def test_vocabulary_leaves_only_when_allowed(tmp_path):

@@ -9,6 +9,7 @@ error, 3 busy, 130 interrupted.
 """
 
 import contextlib
+import dataclasses
 import importlib.util
 import json
 import os
@@ -35,6 +36,7 @@ from hagig.config import (
     MAX_CONFIG_BYTES,
     PROVIDER_BASE_URLS,
     PROVIDER_DEFAULT_MODELS,
+    PROVIDER_MODELS,
     Config,
     ConfigError,
     is_apple_silicon,
@@ -628,8 +630,10 @@ def settings_show() -> None:
     not load), `logs_dir`, the logs directory (computed, not created), so the
     app needs no path rules of its own, `api_keys`, whether a key is saved for
     each provider (never the key), `engines`, the transcription engines
-    this build carries, and `presets`, each preset provider's fixed base URL
-    and default model, so the app keeps no provider list of its own.
+    this build carries, and `presets`, each preset provider's fixed base URL,
+    default model and suggested `models` (`id`, `name` and `vocabulary`:
+    `used`, `ignored` or `some_providers`), so the app keeps no provider or
+    model list of its own.
     """
     path = _settings_path(os.environ)
     # Same base rules as the settings path, which has just been computed.
@@ -655,7 +659,13 @@ def settings_show() -> None:
             },
             "engines": sorted(included_engines()),
             "presets": {
-                name: {"base_url": url, "model": PROVIDER_DEFAULT_MODELS[name]}
+                name: {
+                    "base_url": url,
+                    "model": PROVIDER_DEFAULT_MODELS[name],
+                    "models": [
+                        dataclasses.asdict(model) for model in PROVIDER_MODELS[name]
+                    ],
+                }
                 for name, url in PROVIDER_BASE_URLS.items()
             },
         }

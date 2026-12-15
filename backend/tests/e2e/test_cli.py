@@ -442,10 +442,39 @@ def test_settings_set_writes_a_first_settings_file_the_server_accepts(home):
             "openai": {
                 "base_url": "https://api.openai.com/v1",
                 "model": "gpt-transcribe",
+                "models": [
+                    {
+                        "id": "gpt-transcribe",
+                        "name": "GPT Transcribe",
+                        "vocabulary": "used",
+                    },
+                ],
             },
             "openrouter": {
                 "base_url": "https://openrouter.ai/api/v1",
                 "model": "openai/whisper-large-v3-turbo",
+                "models": [
+                    {
+                        "id": "openai/whisper-large-v3-turbo",
+                        "name": "Whisper large-v3 turbo",
+                        "vocabulary": "some_providers",
+                    },
+                    {
+                        "id": "openai/gpt-transcribe",
+                        "name": "GPT Transcribe",
+                        "vocabulary": "used",
+                    },
+                    {
+                        "id": "microsoft/mai-transcribe-2.5",
+                        "name": "MAI-Transcribe 2.5",
+                        "vocabulary": "ignored",
+                    },
+                    {
+                        "id": "mistralai/voxtral-mini-transcribe-3-0",
+                        "name": "Voxtral Mini Transcribe 3",
+                        "vocabulary": "ignored",
+                    },
+                ],
             },
         },
     }
