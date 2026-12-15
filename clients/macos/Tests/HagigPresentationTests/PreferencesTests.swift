@@ -276,6 +276,24 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(preferences.keyFailure, "credential_write_failed")
     }
 
+    /// Settings starts its draft over on each new revision, so a key saved
+    /// before External API itself is saved must not make one: that reset the
+    /// picker to On this Mac and hid the saved key.
+    func testSavingAKeyUpdatesItsStatusWithoutRestartingTheSettingsEditor() async {
+        let helper = ScriptedHelper()
+        helper.shown = #"{"path":"/x/config.toml","exists":true,"issue":null,"settings":{"model_id":"qwen3-asr-0.6b","editor_mode":"standard","network_isolation":"required","vocabulary":[],"transcription_mode":"local"},"api_keys":{"openai":false,"openrouter":false,"custom":false}}"#
+        let preferences = Preferences(run: helper.run)
+        preferences.loadSettings()
+        await settle { preferences.settings != nil }
+        let revision = preferences.settingsRevision
+        helper.shown = helper.shown.replacingOccurrences(of: #""openrouter":false"#, with: #""openrouter":true"#)
+        preferences.setKey("sk-or-v1-synthetic-not-a-real-key", provider: "openrouter")
+        await settle { preferences.apiKeys["openrouter"] == true }
+        XCTAssertFalse(preferences.changingKey)
+        XCTAssertEqual(preferences.settingsRevision, revision)
+        XCTAssertEqual(preferences.settings?.external, false)
+    }
+
     func testWithoutAHelperNothingRuns() {
         let preferences = Preferences(run: nil)
         preferences.open(.models)

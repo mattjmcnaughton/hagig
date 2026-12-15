@@ -790,3 +790,12 @@ Settings; none falls back. Hosted run, 2026-12-07, Amp Mac satellite (macOS
 issues, inspected in light and dark; the `just build-remote` app, launched with
 an OpenRouter key in the Keychain, showed the badge and Settings' saved key
 (synthetic clicks; no microphone recording). Not physical-Mac evidence.
+
+Key changes refresh only `apiKeys`, never `settingsRevision`: a new revision
+restarts Settings' draft, so Save key before Save used to reset an unsaved
+External API choice to On this Mac and hide the saved key (owner report,
+2026-12-14). Hosted run, 2026-12-14, Amp Mac satellite (macOS 27.2 arm64 VM,
+Xcode 27.2), `build-remote` app from a local-mode settings file, driven with
+accessibility actions: the earlier build reset to On this Mac after Save key;
+the fixed build kept External API and OpenRouter, showed Saved, and Save then
+wrote `mode = "external"`. Not physical-Mac evidence.

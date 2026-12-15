@@ -175,7 +175,8 @@ public final class Preferences: ObservableObject {
     @Published public private(set) var settingsPath: String?
     /// Whether a settings file exists, loaded or not.
     @Published public private(set) var settingsExist = false
-    /// Changes each time settings are read, so an editor can start over.
+    /// Changes each time the settings file is read, so an editor can start
+    /// over; a key change reads only `apiKeys` and keeps unsaved edits.
     @Published public private(set) var settingsRevision = 0
     @Published public private(set) var saving = false
     /// The last save's stable failure code, or nil.
@@ -241,7 +242,7 @@ public final class Preferences: ObservableObject {
         }
     }
 
-    private func readSettings() async {
+    private func readSettings(keysOnly: Bool = false) async {
         guard let run else { return }
         struct Shown: Decodable {
             let path: String
@@ -258,6 +259,7 @@ public final class Preferences: ObservableObject {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard exit.status == 0, let data = output.text.data(using: .utf8),
               let shown = try? decoder.decode(Shown.self, from: data) else { return }
+        if keysOnly { apiKeys = shown.apiKeys ?? [:]; return }
         settingsPath = shown.path
         settingsExist = shown.exists
         // Published before the revision, so observers learn where to log first.
@@ -297,7 +299,9 @@ public final class Preferences: ObservableObject {
                 keyFailure = exit.error ?? "credential_write_failed"
                 log.record(.apiKeyChangeFailed, AppLogFields(code: keyFailure))
             }
-            await readSettings()
+            // Only the key status: the settings file did not change, and a new
+            // revision would discard unsaved edits, such as choosing External API.
+            await readSettings(keysOnly: true)
         }
     }
 
