@@ -6,6 +6,11 @@ Amended 2026-11-22 (owner-approved): configurable global record/cancel shortcuts
 a nonactivating shortcut panel and an opt-in open-at-login item are in scope.
 Automatic paste/submission, auto-copy and destination inspection stay excluded.
 
+Amended 2026-12-17 (owner-approved, 2026-12-14 and 2026-12-17): a public
+"stage 0" release is in scope: ad-hoc-signed, un-notarized DMGs on GitHub
+Releases and Homebrew casks in `mattjmcnaughton/homebrew-tap`. Developer ID
+signing, notarization and automatic updates stay excluded.
+
 This document records the private-alpha requirements and the owner's functionality-
 first decision: retain numeric measurements without making their proposed targets
 first-working-app blockers. Safety/privacy gates are unchanged.
@@ -18,9 +23,11 @@ Hagig lets its owner dictate spoken coding-agent instructions, review/edit them,
 and explicitly Copy for manual paste into the input they choose. It should be
 faster than fast typing **after accounting for corrections**, not merely inference.
 
-The MVP is a private alpha that the owner can build and use daily on their own
-Apple Silicon Mac. It is not a public release or a promise of compatibility with
-every Mac, terminal program, or website.
+The MVP is an alpha that the owner can build and use daily on their own Apple
+Silicon Mac. Others can install it from a public stage 0 release (a DMG or a
+Homebrew cask) without Xcode. That release is not notarized and promises no
+compatibility with every Mac, terminal program, or website; it requires Apple
+Silicon and macOS 15.3 or later.
 
 The acceptance machine is an M4 Mac with 48 GB RAM, currently running macOS
 Sequoia 15.7.3. Record the actual OS version when testing; an OS update requires
@@ -59,13 +66,19 @@ the target, pastes and submits; Hagig never inspects, focuses or injects keys th
 - Clone-buildable, relocatable Apple Silicon app bundle, terminal launch, without
   requiring `/Applications` placement or a separately installed Python, uv,
   or inference-library runtime; the bundle ships its own interpreter.
+- Stage 0 distribution: versioned, ad-hoc-signed, un-notarized DMGs with
+  published SHA-256 checksums on GitHub Releases, and Homebrew casks
+  (`hagig`, `hagig-remote`) in `mattjmcnaughton/homebrew-tap` written from
+  the published release. First launch needs the user's Gatekeeper approval,
+  which the README and the cask's caveat explain. Tagging, publishing and
+  each tap change are manual owner-approved steps.
 - Clear missing-model, permission, busy, and inference-failure behavior.
 - Evidence for the constitution's privacy and isolation requirements.
 
 ### Excluded
 
-- Public release, Homebrew cask, public onboarding, signing/notarization service,
-  automatic updates, and broad OS/hardware support commitments.
+- Developer ID signing, notarization service, public onboarding, automatic
+  updates, and broad OS/hardware support commitments.
 - Linux desktop app, multilingual transcription, literal source-code dictation,
   coding-agent plugins, MCP, and an inference-engine plugin framework.
 - Automatic paste/submission, auto-copy on result, and destination inspection or
@@ -74,7 +87,7 @@ the target, pastes and submits; Hagig never inspects, focuses or injects keys th
   clipboard backup/restoration or cleanup, and a settings GUI.
 - Microphone recording from the CLI, queued requests, and preempting another client.
 
-Public distribution (#24) is separate, not a source-build prerequisite. The local
+Stage 0 distribution (#24) is separate, not a source-build prerequisite. The local
 app build (#23), terminal launch, relocation, native loading, ad-hoc signing as
 needed and permissions remain alpha work; a scripted local bundle (#48) exists
 without a validated launch recipe.

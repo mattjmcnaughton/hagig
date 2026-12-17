@@ -430,9 +430,7 @@ app.
 Without Homebrew, quit Hagig and use its own helper, then delete the app:
 
 ```sh
-H=/Applications/Hagig.app/Contents/Helpers/hagig
-for p in openai openrouter custom; do "$H" key remove "$p"; done
-"$H" uninstall      # stops the service; removes settings, models, logs, runtime files
+/Applications/Hagig.app/Contents/Helpers/hagig uninstall   # stops the service; removes settings, models, logs, runtime files and API keys
 tccutil reset Microphone com.mattjmcnaughton.hagig
 rm -rf /Applications/Hagig.app
 ```

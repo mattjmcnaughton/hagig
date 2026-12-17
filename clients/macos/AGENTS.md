@@ -644,9 +644,9 @@ microphone.
 ## Release packaging (stage 0: ad hoc, not notarized; 2026-12-14)
 
 The owner approved this on 2026-12-14 as the immediate distribution, ahead of
-Developer ID signing and notarization. It conflicts with the MVP PRD's
-exclusion of a public release and Homebrew cask, which has not been amended.
-Publishing a release and writing the tap still need explicit approval.
+Developer ID signing and notarization. The MVP PRD and TDD were amended on
+2026-12-17 to include it. Tagging, publishing a release and each tap change
+still need explicit approval.
 
 - `HAGIG_VERSION=X.Y.Z bundle.sh build <mode>` stamps CFBundleShortVersionString
   and CFBundleVersion (three integers only, checked before any tool runs);
@@ -672,7 +672,9 @@ Publishing a release and writing the tap still need explicit approval.
   this repo's helper and paths; the tap holds only generated casks.
   `HAGIG_RELEASE_BASE` overrides the download base (tests use `file://`).
 - The cask: `conflicts_with` the other two, `depends_on arch: :arm64` and
-  `macos: :sequoia`, `binary` link to the helper, `uninstall quit:` then
+  `macos: :sequoia` (a cask names only a major release; the bundle's
+  `LSMinimumSystemVersion` is 15.3, the README's floor and the release that
+  fixed CVE-2025-24119), `binary` link to the helper, `uninstall quit:` then
   `script:` the old bundle's `hagig stop` (Homebrew runs them in that order,
   before removing the app), and a caveat about Gatekeeper and the microphone.
   `zap` runs a `/bin/sh` script (`must_succeed: false`) that deletes the
@@ -716,6 +718,23 @@ Keychain item, runtime folder, XDG directory (moved to the Trash), app or link.
 A plain uninstall kept the key; a zap with no keys and no runtime folder exited
 0. A second local user could neither list the per-user temp directory nor
 connect to `server.sock` (EACCES); the owner could.
+
+macOS 15, 2026-12-17, Amp Mac satellite (macOS 15.8.3 arm64 VM, Xcode 16.4
+as in `release.yml`, uv 0.12.9, Homebrew 7.0.21), not a physical Mac or CI:
+the remote app built with `HAGIG_VERSION=0.1.0` (`LSMinimumSystemVersion`
+15.3; `HagigShell` minos 13.0, SDK 15.5; Python minos 11.0), a 53 MB DMG,
+and `write-cask.sh` wrote the cask from a stand-in release over `file://`
+with the matching checksum. `brew style` and `brew audit --strict` were clean
+(Homebrew 7.0.21 needs `brew trust` before `audit` too). Installed from the
+tap, every file was quarantined; `open` suspended `HagigShell` (state T)
+behind “Hagig” Not Opened. After `xattr -dr com.apple.quarantine` the app
+opened to Ready (External · OpenRouter). Record raised the microphone prompt
+with Hagig's usage text; after Allow, speech played by `say` into the VM's
+BlackHole loopback input was recorded, Stop returned OpenRouter's transcript
+in review, and Copy all put it on the clipboard. `hagig transcribe` from the
+`hagig` link also worked. The key was in an unlocked test keychain set as the
+default (the login keychain is locked over SSH: `credential_write_failed`).
+`brew uninstall --zap` left no app, link, key, XDG directory or process.
 
 ## GitHub-hosted Mac evidence, in order
 
