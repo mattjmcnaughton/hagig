@@ -268,7 +268,18 @@ clone and launch the resulting relocatable `.app` from a terminal. The eventual
 verified instructions must name prerequisites, exact build command, artifact,
 terminal launch command, explicit model install and stop/relaunch procedure.
 No `/Applications` placement, Homebrew or public release is required. #24 owns
-later distribution; it is not a prerequisite for this source-build workflow.
+distribution; it is not a prerequisite for this source-build workflow.
+
+Stage 0 distribution (#24, PRD amended 2026-12-17): on a `vX.Y.Z` tag,
+`release.yml` builds the full and external-only bundles with that version,
+packages each as an ad-hoc-signed, un-notarized DMG with its SHA-256, smokes
+them and uploads them as a read-only workflow artifact. The owner publishes the
+GitHub release from those files. Separately, `write-cask.sh` writes each
+Homebrew cask for `mattjmcnaughton/homebrew-tap` from the published release,
+checking the DMG against its published checksum; the owner approves each tap
+change. The bundle declares `LSMinimumSystemVersion` 15.3 and the casks
+`depends_on macos: :sequoia`. `clients/macos/AGENTS.md` records the details
+and evidence.
 
 The build runs `uv sync --frozen --no-dev`, the explicit build-time network step,
 then copies the uv-managed interpreter (python-build-standalone) and the locked
@@ -283,7 +294,7 @@ opt-in `SMAppService.mainApp` login item the user turns on in Settings.
 The packaging spike must test relocation (uv environments are not relocatable by
 default), architecture compatibility, native loader paths, required local signing,
 permission stability across rebuilds, and installation without developer
-runtimes. Public notarization remains deferred.
+runtimes. Developer ID signing and notarization remain deferred.
 
 ## 5. Server startup and lifecycle
 
@@ -642,7 +653,7 @@ to the milestone, not an additional grant:
 | Build/test | uv, ruff, ty, pytest and just; copier for generating `backend/` from the template; existing Swift/Xcode commands; GitHub-hosted native CI; ask before any manual workflow dispatch |
 | Network observation | Distro-packaged strace approved for Linux observation only, not an app dependency; other new development tools need specific approval |
 | Not selected | Anything else, including audio/resampling libraries, needs owner approval first |
-| Packaging | Local ad-hoc signing as needed; public certificates/notarization, releases and Homebrew-tap writes deferred and not granted |
+| Packaging | Ad-hoc signing; stage 0 DMG releases and casks in `mattjmcnaughton/homebrew-tap` (PRD amended 2026-12-17), each tag, release and tap change owner-approved; Developer ID certificates and notarization deferred |
 
 ## 11. Verification strategy
 
@@ -698,7 +709,7 @@ Then implement vertical slices:
    make their issue closure dependencies circular.
 4. **Daily-use alpha:** #10 held-out human measurements and mandatory privacy/
    failure evidence; owner physical Mac/second-device tests remain deferred, not
-   satisfied by CI. #24 public distribution follows separately.
+   satisfied by CI. #24 stage 0 distribution follows separately.
 
 Each ticket should name a user-visible or risk-retirement outcome, relevant
 ACs/constitutional boundaries, dependencies, bounded scope, verification environment,

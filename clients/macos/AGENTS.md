@@ -356,6 +356,7 @@ Hagig.app/Contents/Info.plist
 Hagig.app/Contents/MacOS/HagigShell
 Hagig.app/Contents/Helpers/hagig                      # sh: execs the interpreter below
 Hagig.app/Contents/Resources/LICENSE                  # root LICENSE (the package has none)
+Hagig.app/Contents/Resources/THIRD-PARTY-NOTICES.txt  # Python, dist-info and SwiftPM licence texts
 Hagig.app/Contents/Resources/Hagig.icns               # CFBundleIconFile, from Resources/
 Hagig.app/Contents/Resources/python/bin/python3.12    # uv-managed python-build-standalone
 Hagig.app/Contents/Resources/python/lib/python3.12/   # stdlib, precompiled
@@ -414,8 +415,9 @@ How it is built, and why:
   Ad-hoc signing is not Developer ID, notarization, Gatekeeper approval, a TCC
   grant or permission stability across rebuilds, and without the hardened
   runtime it gives no resistance to same-user dyld injection.
-- `Contents/Helpers/hagig` resolves `Contents` from its own path (not a symlink
-  to it), sets `UV_OFFLINE=1` and `UV_PYTHON_DOWNLOADS=never` defensively and
+- `Contents/Helpers/hagig` resolves `Contents` from its own path after
+  following links to it (`/usr/bin/readlink -f`, so Homebrew's `binary` link
+  in its `bin` works), sets `UV_OFFLINE=1` and `UV_PYTHON_DOWNLOADS=never` defensively and
   execs `python3.12 -I -B` on `hagig.cli`. It uses no uv, PATH, PYTHONPATH or
   checkout path. The app runs it with `start` only when no server answers; exit 2
   is a configuration error (for example a missing `[model] id`).
@@ -638,6 +640,109 @@ failed download were not captured; Cancel, failure and Retry are covered by
 not reach the popover's vocabulary editor on that VM; the text was set through
 its accessibility value. Not run: `bundle-proof.sh`, Xcode 16.4, a physical
 microphone.
+
+## Release packaging (stage 0: ad hoc, not notarized; 2026-12-14)
+
+The owner approved this on 2026-12-14 as the immediate distribution, ahead of
+Developer ID signing and notarization. The MVP PRD and TDD were amended on
+2026-12-17 to include it. Tagging, publishing a release and each tap change
+still need explicit approval.
+
+- `HAGIG_VERSION=X.Y.Z bundle.sh build <mode>` stamps CFBundleShortVersionString
+  and CFBundleVersion (three integers only, checked before any tool runs);
+  without it the committed `Info.plist` is used.
+- `bundle.sh` writes `Contents/Resources/THIRD-PARTY-NOTICES.txt` with the
+  bundled interpreter: Python's `LICENSE.txt`, every distribution's licence
+  files from its `.dist-info`, and the licence files of SwiftPM's checkouts
+  (it fails without any).
+- `package-dmg.sh /abs/Hagig.app /abs/out` verifies the seal, `ditto`s the app
+  (keeping the xattrs that hold the helper script's signature) beside an
+  `/Applications` link, `hdiutil create -format ULFO`, and writes
+  `Hagig[-Local|-Remote]-X.Y.Z-arm64.dmg` and its `.sha256`, nothing else. It
+  never overwrites. Signing is untouched: a Developer ID stage signs and
+  notarizes the app before this step and signs, notarizes and staples the DMG
+  after it; names and checksum file stay the same.
+- Publishing and the tap are two separate steps (owner decision 2026-12-17).
+  `write-cask.sh X.Y.Z full|local|remote /abs/tap-checkout` (`just cask`) works
+  only from a published release: it downloads `<dmg>.sha256` and the DMG from
+  the `vX.Y.Z` release, requires the DMG to hash to the published value, and
+  writes or replaces `Casks/<token>.rb` (`hagig`, `hagig-local`,
+  `hagig-remote`). It never commits or pushes the tap. The template lives
+  here, not in the tap, because the cask's uninstall and zap steps depend on
+  this repo's helper and paths; the tap holds only generated casks.
+  `HAGIG_RELEASE_BASE` overrides the download base (tests use `file://`).
+- The cask: `conflicts_with` the other two, `depends_on arch: :arm64` and
+  `macos: :sequoia` (a cask names only a major release; the bundle's
+  `LSMinimumSystemVersion` is 15.3, the README's floor and the release that
+  fixed CVE-2025-24119), `binary` link to the helper, `uninstall quit:` then
+  `script:` the old bundle's `hagig stop` (Homebrew runs them in that order,
+  before removing the app), and a caveat about Gatekeeper and the microphone.
+  `zap` runs a `/bin/sh` script (`must_succeed: false`) that deletes the
+  Keychain item for each of `openai`, `openrouter` and `custom` with
+  `/usr/bin/security` and the runtime folder in `DARWIN_USER_TEMP_DIR`, then
+  trashes the three XDG directories. A cask cannot remove the `SMAppService`
+  login item (only the app can) or the TCC microphone grant. `brew style` and
+  `brew audit --strict` clean with Homebrew 7.0.12. Editing a cask in a tap
+  resets `brew trust` for it.
+- `smoke-dmg.sh /abs/X.dmg`: checksum, image layout, version, seal and notices
+  in the mounted image, the CLI's `status` through a symlink in a bin
+  directory, then `smoke-bundle.sh` on a copy `ditto`ed out of it.
+- `.github/workflows/release.yml` runs `package-dmg.sh` and `smoke-dmg.sh`
+  for both full and remote on a `vX.Y.Z` tag and uploads the DMGs and
+  checksums as a workflow artifact, read-only; creating the GitHub release and
+  writing the tap are manual (README).
+
+Hosted run, 2026-12-14, Amp Mac satellite (macOS 27.2 arm64 VM, Xcode 27.2, uv
+0.12.9, Homebrew 7.0.12), not a physical Mac or CI: remote and full built with
+`HAGIG_VERSION=0.1.0`; DMGs 53 MB and 383 MB; both passed `smoke-dmg.sh`
+(including torch, transformers and MLX imports from the copy). The remote cask
+from a local tap (URL rewritten to `file://`) needed `brew trust`, installed to
+`/Applications` with a `hagig` link and every file quarantined (`spctl`:
+rejected). `hagig status` worked through the link both over SSH and from a
+Terminal.app window before any approval. `open` showed “Hagig” Not Opened;
+Privacy & Security listed “Hagig” was blocked to protect your Mac., whose Open
+Anyway asked for an administrator password (not entered: unknown on the VM).
+After `xattr -dr com.apple.quarantine` the app opened to its menu-bar item.
+Uninstall quit the app, ran `hagig stop` (the server exited), removed app and
+link, kept `config.toml`. Upgrade 0.1.0 → 0.1.1 stopped the old server before
+replacing the app, kept settings, then reopened the new app, which Gatekeeper
+blocked again; `brew upgrade` waited until that dialog was dismissed. Not
+checked: a microphone prompt after upgrade (no per-user TCC on that image), the
+Open Anyway path past the password, the app's own helper launch under
+quarantine after Open Anyway, and an Xcode 16.4 release build (CI's).
+
+Zap and socket, 2026-12-16, same kind of satellite: with keys saved for all
+three providers (in an unlocked test keychain set as the default) and the
+service running, `brew uninstall --zap` stopped the service, then left no
+Keychain item, runtime folder, XDG directory (moved to the Trash), app or link.
+A plain uninstall kept the key; a zap with no keys and no runtime folder exited
+0. A second local user could neither list the per-user temp directory nor
+connect to `server.sock` (EACCES); the owner could.
+
+macOS 15, 2026-12-17, Amp Mac satellite (macOS 15.8.3 arm64 VM, Xcode 16.4
+as in `release.yml`, uv 0.12.9, Homebrew 7.0.21), not a physical Mac or CI:
+the remote app built with `HAGIG_VERSION=0.1.0` (`LSMinimumSystemVersion`
+15.3; `HagigShell` minos 13.0, SDK 15.5; Python minos 11.0), a 53 MB DMG,
+and `write-cask.sh` wrote the cask from a stand-in release over `file://`
+with the matching checksum. `brew style` and `brew audit --strict` were clean
+(Homebrew 7.0.21 needs `brew trust` before `audit` too). Installed from the
+tap, every file was quarantined; `open` suspended `HagigShell` (state T)
+behind “Hagig” Not Opened. After `xattr -dr com.apple.quarantine` the app
+opened to Ready (External · OpenRouter). Record raised the microphone prompt
+with Hagig's usage text; after Allow, speech played by `say` into the VM's
+BlackHole loopback input was recorded, Stop returned OpenRouter's transcript
+in review, and Copy all put it on the clipboard. `hagig transcribe` from the
+`hagig` link also worked. The key was in an unlocked test keychain set as the
+default (the login keychain is locked over SSH: `credential_write_failed`).
+`brew uninstall --zap` left no app, link, key, XDG directory or process.
+The same DMG (same SHA-256), cask and steps on a macOS 27.2.1 satellite
+(Homebrew 7.0.21) gave the same results: style and audit clean, Gatekeeper
+suspended the quarantined app, then Ready, the microphone prompt, a recorded
+`say` sentence transcribed by OpenRouter into review, Copy all, and a clean
+zap. A synthetic Return (`cliclick`) did not reach the nonactivating panel
+while listening; clicking Stop did. Not checked on either: a physical Mac or
+microphone, the full (PyTorch/MLX) cask, Open Anyway past its password, and
+macOS 15.0–15.2 refusing to open the app.
 
 ## GitHub-hosted Mac evidence, in order
 

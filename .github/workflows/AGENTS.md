@@ -11,6 +11,13 @@ inputs, `pull_request_target`, automatic deployment, or user transcript fixtures
 Owner permission is required before pushes and manual remote dispatches. New
 manual workflows must exist on the default branch before GitHub can dispatch them.
 
+`release.yml` runs only on a pushed `vX.Y.Z` tag. It builds, packages and
+smokes the release DMGs and their checksums, then uploads them as a workflow
+artifact with read-only permissions. It writes no cask. Creating the GitHub
+release, and writing a cask into `mattjmcnaughton/homebrew-tap` from that
+published release with `clients/macos/write-cask.sh`, stay manual owner steps
+(README, "Publishing a release").
+
 `python-backend.yml` runs the backend's locked ruff, ty and pytest checks on
 ubuntu-24.04 and macos-15; follow `backend/AGENTS.md` for its commands and
 evidence rules. Hosted macOS results there are portable checks, not Seatbelt,

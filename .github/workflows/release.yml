@@ -1,0 +1,64 @@
+name: Release packages
+
+# Stage 0 distribution, step 1 of 2: on a version tag (vX.Y.Z), build the full
+# and the external-only (remote) apps with that version, package each as an
+# ad-hoc-signed, un-notarized DMG with its SHA-256, smoke both DMGs, and upload
+# them as a workflow artifact. Read-only by design: creating the GitHub release
+# from these files is a manual owner step. Step 2, the Homebrew cask, is written
+# later from the published release by clients/macos/write-cask.sh (README,
+# "Publishing a release").
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: macos-15
+    # Two release builds (one with PyTorch and MLX), two DMGs and two smokes.
+    timeout-minutes: 110
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: '0.12.9'
+          enable-cache: false
+      - name: Version from the tag, and the toolchain
+        run: |
+          echo "HAGIG_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "RELEASE=$RUNNER_TEMP/release" >> "$GITHUB_ENV"
+          { sw_vers; uname -m; xcodebuild -version; swift --version; uv --version; git rev-parse HEAD; }
+      - name: Script contracts (tool stand-ins, not native proof)
+        run: python3 clients/macos/test_bundle.py
+      - name: Build, package and smoke each mode
+        timeout-minutes: 95
+        run: |
+          for mode in full remote; do
+            bash clients/macos/bundle.sh build "$mode"
+            mkdir "$RUNNER_TEMP/$mode"
+            mv clients/macos/.build/Hagig.app "$RUNNER_TEMP/$mode/Hagig.app"
+            bash clients/macos/package-dmg.sh "$RUNNER_TEMP/$mode/Hagig.app" "$RELEASE"
+            rm -rf "$RUNNER_TEMP/$mode"
+          done
+          for dmg in "$RELEASE"/*.dmg; do bash clients/macos/smoke-dmg.sh "$dmg"; done
+          ls -l "$RELEASE"
+      - name: Upload the release files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hagig-${{ github.ref_name }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 7
