@@ -26,6 +26,10 @@ build-local:
 build-remote:
     bash clients/macos/bundle.sh build remote
 
+# Package the build as a release DMG, its SHA-256 and a Homebrew cask in clients/macos/.build/release (build with HAGIG_VERSION=X.Y.Z for a release)
+dmg:
+    bash clients/macos/package-dmg.sh "{{justfile_directory()}}/{{build_app}}" "{{justfile_directory()}}/clients/macos/.build/release"
+
 # Move the build to ~/Applications/Hagig.app (the previous one is kept in .build) and open it
 install: _quit
     #!/usr/bin/env bash

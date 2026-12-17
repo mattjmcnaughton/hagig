@@ -4,8 +4,10 @@ NOT macOS execution evidence: uv, Swift, codesign and the interpreter are
 stand-ins here. smoke-bundle.sh and bundle-proof.sh on macOS are the evidence.
 """
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -111,6 +113,7 @@ case "$*" in
   *version_info*) echo 3.12 ;;
   *base_prefix*) printf '%s\\n' "$here" ;;
   *compileall*) : ;;
+  *THIRD-PARTY-NOTICES*) printf 'notices' > "$3" ;;
   *SEATBELT_PROFILE*) [ -f "$here/lib/python3.12/site-packages/hagig/seatbelt-v1.sb" ] ;;
 esac
 """)
@@ -178,7 +181,7 @@ esac
         site = "Resources/python/lib/python3.12/site-packages"
         self.assertEqual(files, sorted([
             "Info.plist", "MacOS/HagigShell", "Helpers/hagig", "Resources/LICENSE",
-            "Resources/Hagig.icns",
+            "Resources/Hagig.icns", "Resources/THIRD-PARTY-NOTICES.txt",
             "Resources/python/bin/python3.12",
             "Resources/python/lib/libpython3.12.dylib",
             "Resources/python/lib/python3.12/os.py",
@@ -325,6 +328,31 @@ esac""")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"open {self.output()}\n", self.calls())
 
+    def test_release_version_is_stamped_before_signing_and_malformed_ones_refused(self):
+        for bad in ("v0.2.0", "0.2", "0.2.0-beta", "01.2.0", "1.2.3.4", "0.2.0\n"):
+            with self.subTest(version=bad):
+                self.env["HAGIG_VERSION"] = bad
+                result = self.run_bundle()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("HAGIG_VERSION", result.stderr)
+                self.assertEqual(self.calls(), "")
+        self.env["HAGIG_VERSION"] = "10.0.3"
+        self.assertEqual(self.run_bundle().returncode, 0)
+        calls = self.calls().splitlines()
+        stamps = [i for i, line in enumerate(calls) if line.startswith("plutil -replace")]
+        self.assertEqual([calls[i].split()[2:5] for i in stamps],
+                         [["CFBundleShortVersionString", "-string", "10.0.3"],
+                          ["CFBundleVersion", "-string", "10.0.3"]])
+        self.assertTrue(all(calls[i].endswith("/Hagig.app/Contents/Info.plist") for i in stamps))
+        first_sign = next(i for i, line in enumerate(calls) if line.startswith("codesign --force"))
+        self.assertLess(stamps[-1], first_sign)
+        # Without a release version the committed Info.plist is used as it is.
+        del self.env["HAGIG_VERSION"]
+        shutil.rmtree(self.output())
+        self.log.unlink()
+        self.assertEqual(self.run_bundle().returncode, 0)
+        self.assertNotIn("plutil -replace", self.calls())
+
     def test_helper_execs_the_bundled_interpreter_relative_to_itself(self):
         self.assertEqual(self.run_bundle().returncode, 0)
         app = self.root / "moved elsewhere/Hagig.app"
@@ -341,9 +369,16 @@ sys.exit(int(open({str(self.root / "exit")!r}).read()))
         link = self.root / "via link"
         link.symlink_to(app.parent, target_is_directory=True)
         helpers = app / "Contents/Helpers"
+        # Homebrew's `binary` link to the helper, and a relative link to that link.
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "hagig").symlink_to(helpers / "hagig")
+        (bin_dir / "hagig-again").symlink_to("hagig")
         for program, cwd in ((str(helpers / "hagig"), "/"), ("./hagig", helpers),
                              ("../../Contents/Helpers/hagig", helpers),
-                             (str(link / "Hagig.app/Contents/Helpers/hagig"), "/")):
+                             (str(link / "Hagig.app/Contents/Helpers/hagig"), "/"),
+                             (str(bin_dir / "hagig"), "/"), (str(bin_dir / "hagig-again"), "/"),
+                             ("./hagig", bin_dir)):
             with self.subTest(program=program):
                 record.unlink(missing_ok=True)
                 # No PATH, uv, PYTHONPATH or developer variables at all.
@@ -370,6 +405,113 @@ sys.exit(int(open({str(self.root / "exit")!r}).read()))
                                       cwd=self.root, env=self.env, capture_output=True, text=True)
                 self.assertNotEqual(done.returncode, 0)
         self.assertNotIn("codesign", self.calls())
+
+
+class DmgContracts(unittest.TestCase):
+    """package-dmg.sh with stand-in hdiutil, plutil and codesign (not native evidence)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="hagig dmg contracts ")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.tools = self.root / "tools"
+        self.tools.mkdir()
+        self.app = self.root / "built apps/Hagig.app"
+        site = self.app / "Contents/Resources/python/lib/python3.12/site-packages/hagig"
+        site.mkdir(parents=True)
+        (self.app / "Contents/Info.plist").write_text("plist")
+        self.build_json = site / "build.json"
+        self.out = self.root / "release out"
+        self.env = {"PATH": f"{self.tools}:/usr/bin:/bin", "APP_VERSION": "0.3.1"}
+        self.stub("uname", "echo Darwin")
+        self.stub("plutil", """
+case "$2" in
+  CFBundleShortVersionString) printf '%s\\n' "$APP_VERSION" ;;
+  mode) python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["mode"])' "${!#}" ;;
+esac""")
+        self.stub("codesign", 'exit "${CODESIGN_EXIT:-0}"')
+        self.stub("ditto", 'cp -R "$1" "$2"')
+        # The image's bytes depend on what went into it, so the checksum is real.
+        self.stub("hdiutil", """
+while [ "$#" -gt 1 ]; do
+  [ "$1" != -srcfolder ] || src=$2
+  shift
+done
+find "$src" | LC_ALL=C sort | sed "s|^$src||" > "$1"
+""")
+        self.stub("shasum", """python3 -I -c 'import hashlib, sys
+print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest(), sys.argv[1])' "$3\"""")
+
+    def stub(self, name, body):
+        path = self.tools / name
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(0o755)
+
+    def package(self, mode="full", *args):
+        self.build_json.write_text(json.dumps({"mode": mode, "engines": []}))
+        args = args or (str(self.app), str(self.out))
+        return subprocess.run(["/bin/bash", str(SOURCE / "package-dmg.sh"), *args],
+                              env=self.env, capture_output=True, text=True)
+
+    def test_dmg_checksum_and_cask_agree_for_each_build_mode(self):
+        for mode, token, prefix, conflicts in (
+            ("full", "hagig", "Hagig", ("hagig-local", "hagig-remote")),
+            ("remote", "hagig-remote", "Hagig-Remote", ("hagig", "hagig-local")),
+            ("local", "hagig-local", "Hagig-Local", ("hagig", "hagig-remote")),
+        ):
+            with self.subTest(mode=mode):
+                result = self.package(mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                dmg = self.out / f"{prefix}-0.3.1-arm64.dmg"
+                digest = hashlib.sha256(dmg.read_bytes()).hexdigest()
+                # The image holds the app and an Applications link, nothing else.
+                listed = dmg.read_text().split()
+                self.assertEqual({line.split("/")[1] for line in listed}, {"Applications", "Hagig.app"})
+                self.assertIn("/Hagig.app/Contents/Info.plist", listed)
+                self.assertEqual((self.out / f"{dmg.name}.sha256").read_text(),
+                                 f"{digest}  {dmg.name}\n")
+                cask = (self.out / f"{token}.rb").read_text()
+                self.assertTrue(cask.startswith(f'cask "{token}" do\n'))
+                self.assertIn('  version "0.3.1"\n', cask)
+                self.assertIn(f'  sha256 "{digest}"\n', cask)
+                url = re.search(r'^  url "([^"]+)"$', cask, re.M).group(1)
+                self.assertEqual(url.replace("#{version}", "0.3.1"),
+                                 "https://github.com/mattjmcnaughton/hagig/releases/download/"
+                                 f"v0.3.1/{dmg.name}")
+                self.assertIn("  conflicts_with cask: [\n"
+                              + "".join(f'    "{c}",\n' for c in conflicts) + "  ]\n", cask)
+                # --zap removes every provider's Keychain key and the runtime folder.
+                for provider in ("openai", "openrouter", "custom"):
+                    self.assertIn(provider, cask[cask.index("zap script:"):])
+                self.assertIn("delete-generic-password -s com.mattjmcnaughton.hagig.api-key", cask)
+                self.assertIn("DARWIN_USER_TEMP_DIR)hagig", cask)
+                self.assertIn('  binary "#{appdir}/Hagig.app/Contents/Helpers/hagig"\n', cask)
+                self.assertNotIn("@", cask)
+                self.assertEqual(sorted(p.name for p in self.out.iterdir()),
+                                 sorted([dmg.name, f"{dmg.name}.sha256", f"{token}.rb"]))
+                shutil.rmtree(self.out)
+
+    def test_existing_output_unverified_app_or_bad_input_writes_nothing(self):
+        self.out.mkdir()
+        (self.out / "hagig.rb").write_text("earlier cask")
+        self.assertNotEqual(self.package().returncode, 0)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["hagig.rb"])
+        self.assertEqual((self.out / "hagig.rb").read_text(), "earlier cask")
+        shutil.rmtree(self.out)
+        for change, value in (("CODESIGN_EXIT", "1"), ("APP_VERSION", "0.3")):
+            with self.subTest(change=change):
+                self.env[change] = value
+                self.assertNotEqual(self.package().returncode, 0)
+                self.assertFalse(self.out.exists() and any(self.out.iterdir()))
+                self.env.pop(change)
+                self.env["APP_VERSION"] = "0.3.1"
+        self.assertNotEqual(self.package("cloud").returncode, 0)
+        for args in (("Hagig.app", str(self.out)), (str(self.app), "release"), (str(self.app),)):
+            with self.subTest(args=args):
+                self.assertEqual(self.package("full", *args).returncode, 2)
+        self.stub("uname", "echo Linux")
+        self.assertNotEqual(self.package().returncode, 0)
+        self.assertFalse(self.out.exists() and any(self.out.iterdir()))
 
 
 if __name__ == "__main__":

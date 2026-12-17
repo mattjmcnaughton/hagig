@@ -11,10 +11,12 @@ your machine, and nothing is kept after you dismiss it. An optional, off-by-defa
 speech-to-text API you choose instead.
 
 > [!WARNING]
-> Hagig is an **experimental development build**, not an accepted alpha. There
-> are no releases or installers yet: you build it from source on an Apple Silicon
-> Mac. It has run end to end on hosted macOS machines, but not yet been accepted
-> on a physical Mac. See [Project status](#project-status).
+> Hagig is an **experimental development build**, not an accepted alpha.
+> Releases are [unnotarized DMGs and a Homebrew cask](#install-a-release-no-xcode)
+> that macOS blocks until you approve them; none is published yet, so for now
+> you build it from source on an Apple Silicon Mac. It has run end to end on
+> hosted macOS machines, but not yet been accepted on a physical Mac. See
+> [Project status](#project-status).
 
 <table>
   <tr>
@@ -37,7 +39,9 @@ surface appears in a menu-bar popover and follows the system appearance.*
 
 ## Quick start
 
-1. **Install:** `just build`, then `just install` (needs Xcode, uv and just; see
+1. **Install:** `brew install --cask mattjmcnaughton/tap/hagig` once a release
+   is published ([no Xcode needed](#install-a-release-no-xcode)), or build it:
+   `just build`, then `just install` (needs Xcode, uv and just; see
    [Installation](#installation)). The first time, choose a model from the
    menu-bar microphone's download button.
 2. **Dictate from the keyboard:**
@@ -104,7 +108,62 @@ source code character by character.
 
 ## Installation
 
-Hagig is built from source into a self-contained, ad-hoc-signed `Hagig.app`.
+Hagig is a self-contained `Hagig.app` that carries its own Python, so running
+it needs no Xcode, Python or uv. Install a release, or build it from source.
+
+### Install a release (no Xcode)
+
+> [!NOTE]
+> No release is published yet. Until one is, [build from source](#1-install-the-tools).
+
+Releases need an Apple Silicon Mac on macOS 15 or later. Each comes in two
+builds:
+
+| Cask | DMG | Download / installed | What it does |
+| --- | --- | --- | --- |
+| `hagig` | `Hagig-X.Y.Z-arm64.dmg` | about 380 MB / 1.5 GB | Transcribes on your Mac, with the opt-in external mode too |
+| `hagig-remote` | `Hagig-Remote-X.Y.Z-arm64.dmg` | about 55 MB / 160 MB | External API only: no local models, no PyTorch or MLX |
+
+With Homebrew, which also puts `hagig` on your `PATH`:
+
+```sh
+brew install --cask mattjmcnaughton/tap/hagig     # or mattjmcnaughton/tap/hagig-remote
+```
+
+Installing by its full name trusts only that cask from the tap. Without Homebrew,
+download the DMG from [Releases](https://github.com/mattjmcnaughton/hagig/releases),
+check it against its `.sha256` file (`shasum -a 256 -c Hagig-X.Y.Z-arm64.dmg.sha256`),
+open it and drag Hagig into Applications.
+
+**macOS blocks the first launch.** Releases are signed ad hoc and not notarized
+by Apple, because that needs a paid Apple Developer account. Opening Hagig shows
+**“Hagig” Not Opened: Apple could not verify “Hagig” is free of malware**.
+Choose **Done**, then either:
+
+- Open **System Settings › Privacy & Security**, scroll to Security, click
+  **“Hagig” was blocked to protect your Mac.**, choose **Open Anyway** and enter
+  your password. The row stays for about an hour after the blocked launch.
+  Control-click › Open no longer gets past this on current macOS.
+- Or, if you trust this build, remove the download's quarantine flag, which
+  skips Gatekeeper's check for this copy only:
+
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/Hagig.app
+  ```
+
+After either, Hagig opens normally. The `hagig` command works without either step.
+
+**Microphone access resets after each update.** An ad-hoc-signed app's identity
+is its exact code, so each new version is a new app to macOS. It asks for the
+microphone again on the first recording, and each update must be approved
+again as above. `brew upgrade` reopens Hagig, so the block appears right away;
+choose **Done**, then approve it.
+
+Continue at [Download a model from the app](#4-download-a-model-from-the-app)
+(the `hagig-remote` build skips that: choose an API under Settings ›
+Transcription instead).
+
+To build from source instead, follow steps 1 to 3.
 
 ### 1. Install the tools
 
@@ -338,6 +397,38 @@ or 48 kHz, up to five minutes long.
 
 ## Updating and uninstalling
 
+### A release
+
+`brew upgrade --cask hagig` quits Hagig, stops its service with the old
+version's own `hagig stop`, installs the new version and reopens it. Approve
+the new version as on [first install](#install-a-release-no-xcode). For a DMG,
+quit Hagig, run `hagig stop` (or
+`/Applications/Hagig.app/Contents/Helpers/hagig stop`), then drag the new
+version into Applications to replace it.
+
+`brew uninstall --cask hagig` does the same quit and stop, then removes the app
+and the `hagig` link; it keeps your settings, models and logs.
+`brew uninstall --zap --cask hagig` also deletes your saved API keys from the
+Keychain and the service's runtime folder, and moves `~/.config/hagig`,
+`~/.local/share/hagig` (the models) and `~/.local/state/hagig` to the Trash;
+empty it to free the space. Neither turns off **Open at login** or resets
+microphone access, which a cask cannot do: turn Open at login off in Settings
+before uninstalling (macOS lets only the app remove its own login item), and
+run `tccutil reset Microphone com.mattjmcnaughton.hagig` before removing the
+app.
+
+Without Homebrew, quit Hagig and use its own helper, then delete the app:
+
+```sh
+H=/Applications/Hagig.app/Contents/Helpers/hagig
+for p in openai openrouter custom; do "$H" key remove "$p"; done
+"$H" uninstall      # stops the service; removes settings, models, logs, runtime files
+tccutil reset Microphone com.mattjmcnaughton.hagig
+rm -rf /Applications/Hagig.app
+```
+
+### A build from source
+
 To update, pull and rebuild, then install over the running copy:
 
 ```sh
@@ -374,15 +465,33 @@ It leaves the clone and uv's download cache alone; delete the clone yourself.
 
 ### Running `hagig` without the full path
 
-The helper finds the app from its own path, so a symlink to it does not work.
-Use an alias, or put the app's `Helpers` directory on your `PATH`, for example
-in `~/.zshrc`:
+The Homebrew cask links `hagig` into Homebrew's `bin`. Otherwise link it into
+a directory on your `PATH` yourself; the helper follows the link back to the
+app, for example:
 
 ```sh
-alias hagig="$HOME/Applications/Hagig.app/Contents/Helpers/hagig"
-# or
-export PATH="$HOME/Applications/Hagig.app/Contents/Helpers:$PATH"
+ln -s "$HOME/Applications/Hagig.app/Contents/Helpers/hagig" ~/.local/bin/hagig
 ```
+
+### Publishing a release (maintainers)
+
+A version tag runs `.github/workflows/release.yml` on a GitHub-hosted Mac. It
+builds both apps with that version, packages each with
+`clients/macos/package-dmg.sh` (DMG, `.sha256` and cask), checks both DMGs with
+`clients/macos/smoke-dmg.sh` and uploads them as a workflow artifact. The
+workflow has read-only permissions; publishing is manual:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+gh run download <run-id> -n hagig-v0.1.0 -D dist
+gh release create v0.1.0 --draft --prerelease --title "Hagig 0.1.0" \
+  dist/*.dmg dist/*.sha256
+# Check the draft, publish it, then copy dist/hagig.rb and
+# dist/hagig-remote.rb into mattjmcnaughton/homebrew-tap's Casks/.
+```
+
+Locally, `HAGIG_VERSION=0.1.0 just build` (or `build-remote`) then `just dmg`
+writes the same three files to `clients/macos/.build/release/`.
 
 ## Privacy
 
@@ -474,6 +583,8 @@ musing; the precise wording remains to be verified.
 ## License
 
 Hagig's own source is licensed under the [MIT License](LICENSE). Third-party
-libraries and model assets keep their own licenses (Qwen3-ASR: Apache-2.0;
-Whisper: MIT), and their notice and attribution obligations must be satisfied
-before any redistribution (#24).
+libraries keep their own licenses; every app bundle carries their texts in
+`Contents/Resources/THIRD-PARTY-NOTICES.txt` (Python, each bundled Python
+package and each Swift package). Models are not bundled; they keep their own
+licenses (Qwen3-ASR: Apache-2.0; Whisper: MIT), which Hagig shows before a
+download.
