@@ -13,9 +13,13 @@ import wave
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from hagig import cli
+from hagig.credentials import Keychain
 from hagig.paths import ServerLock
 from hagig.wav import read_wav
+from tests.integration.test_credentials import STAND_IN
 from tests.support.harness import pid_alive, wait_for
 from tests.support.models import private_models_dir
 
@@ -283,6 +287,39 @@ def test_uninstall_stops_the_server_and_removes_every_directory(server):
     # Only Hagig's own directories: the XDG bases stay.
     assert data.parent.is_dir() and config.parent.is_dir() and state.parent.is_dir()
     assert hagig(server, "status").stdout == b"stopped\n"
+
+
+def test_uninstall_deletes_every_saved_key_and_only_hagigs(server, monkeypatch):
+    # In process, with the stand-in `security` from the credential tests in
+    # place of the real login Keychain.
+    script = server.root / "security"
+    script.write_text(f"#!{sys.executable}\n{STAND_IN}")
+    script.chmod(0o700)
+    keychain = Keychain(security=script, platform="darwin")
+    monkeypatch.setattr(cli, "Keychain", lambda: keychain)
+    for provider in ("openai", "openrouter", "custom"):
+        keychain.write(provider, f"sk-{provider}-0123456789")
+    store = script.with_suffix(".json")
+    stored = json.loads(store.read_text())
+    stored["com.example.other/openai"] = "kept-0123456789"
+    store.write_text(json.dumps(stored))
+    runner = CliRunner()
+
+    declined = runner.invoke(cli.app, ["uninstall"], input="n\n", env=server.env)
+    assert declined.exit_code == 1
+    assert (
+        "  API keys saved in the login Keychain (openai, openrouter, custom)\n"
+        in declined.stdout
+    )
+    assert len(json.loads(store.read_text())) == 4
+
+    removed = runner.invoke(cli.app, ["uninstall", "--yes"], env=server.env)
+    assert removed.exit_code == 0, removed.output
+    assert json.loads(store.read_text()) == {
+        "com.example.other/openai": "kept-0123456789"
+    }
+    assert not server.config_path.exists()
+    assert server.servers[0].wait(timeout=5) == 0
 
 
 def test_uninstall_refuses_a_symlinked_logs_directory_and_its_target_stays(home):

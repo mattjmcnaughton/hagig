@@ -346,7 +346,7 @@ just build      # bash clients/macos/bundle.sh build; `bundle.sh run` also opens
 just install    # quit, stop the service, move the build to ~/Applications/Hagig.app, open
 just open       # open the installed app
 just stop       # stop the installed app's shared service
-just uninstall  # login item off; app and builds, settings, models, runtime, microphone grant
+just uninstall  # login item off; app and builds, settings, models, runtime, API keys, microphone grant
 ```
 
 Layout (paths relative to the bundle):
@@ -461,7 +461,8 @@ helper and requires success, then moves the whole previous install to
 login item follows the installed path, so it survives updates. `just uninstall`
 asks once, runs the app's `HagigShell --unregister-login-item` (only the app
 can unregister its own `SMAppService` login item; macOS keeps the record as
-disabled), quits it, runs the helper's `uninstall --yes`, resets the
+disabled), quits it, runs the helper's `uninstall --yes` (which also deletes
+the saved API keys), resets the
 microphone grant (before deleting the app: `tccutil` resolves the bundle ID
 through it) and deletes the installed app and the builds in `.build`. It
 leaves the clone and uv's cache. Verified 2026-11-22 on a hosted macOS 27.2
