@@ -1055,8 +1055,9 @@ These are downloaded only when you choose a model. They are listed in §2.5.
 [^cve-sbx]: CVE-2025-24119 (<https://www.cve.org/CVERecord?id=CVE-2025-24119>):
     "An app may be able to execute arbitrary code out of its sandbox or with
     certain elevated privileges", fixed in macOS Sequoia 15.3. The README
-    states macOS 15.3 or later, but the app's `LSMinimumSystemVersion` is 13.0,
-    so nothing enforces it.
+    states macOS 15.3 or later, and the app's `LSMinimumSystemVersion` is
+    15.3, which tells macOS not to open it on an earlier release (Apple's
+    documented behavior; not tested on an earlier release).
 
 [^manifest]: `backend/src/hagig/manifest.py` (`PICKLE_SUFFIXES = (".bin",
     ".pt", ".pth", ".pkl", ".pickle", ".ckpt")`, with the `manifest_pickle` and
