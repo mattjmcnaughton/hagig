@@ -735,6 +735,14 @@ in review, and Copy all put it on the clipboard. `hagig transcribe` from the
 `hagig` link also worked. The key was in an unlocked test keychain set as the
 default (the login keychain is locked over SSH: `credential_write_failed`).
 `brew uninstall --zap` left no app, link, key, XDG directory or process.
+The same DMG (same SHA-256), cask and steps on a macOS 27.2.1 satellite
+(Homebrew 7.0.21) gave the same results: style and audit clean, Gatekeeper
+suspended the quarantined app, then Ready, the microphone prompt, a recorded
+`say` sentence transcribed by OpenRouter into review, Copy all, and a clean
+zap. A synthetic Return (`cliclick`) did not reach the nonactivating panel
+while listening; clicking Stop did. Not checked on either: a physical Mac or
+microphone, the full (PyTorch/MLX) cask, Open Anyway past its password, and
+macOS 15.0–15.2 refusing to open the app.
 
 ## GitHub-hosted Mac evidence, in order
 
