@@ -1,11 +1,11 @@
 name: Release packages
 
-# Stage 0 distribution: on a version tag (vX.Y.Z), build the full and the
-# external-only (remote) apps with that version, package each as an
-# ad-hoc-signed, un-notarized DMG with its SHA-256 and Homebrew cask, smoke both
-# DMGs, and upload them as workflow artifacts. Read-only by design: creating
-# the GitHub release from these files and copying the casks into
-# mattjmcnaughton/homebrew-tap are separate owner-approved steps (README,
+# Stage 0 distribution, step 1 of 2: on a version tag (vX.Y.Z), build the full
+# and the external-only (remote) apps with that version, package each as an
+# ad-hoc-signed, un-notarized DMG with its SHA-256, smoke both DMGs, and upload
+# them as a workflow artifact. Read-only by design: creating the GitHub release
+# from these files is a manual owner step. Step 2, the Homebrew cask, is written
+# later from the published release by clients/macos/write-cask.sh (README,
 # "Publishing a release").
 on:
   push:

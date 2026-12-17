@@ -453,12 +453,8 @@ print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest(), sys.argv[1])' 
         return subprocess.run(["/bin/bash", str(SOURCE / "package-dmg.sh"), *args],
                               env=self.env, capture_output=True, text=True)
 
-    def test_dmg_checksum_and_cask_agree_for_each_build_mode(self):
-        for mode, token, prefix, conflicts in (
-            ("full", "hagig", "Hagig", ("hagig-local", "hagig-remote")),
-            ("remote", "hagig-remote", "Hagig-Remote", ("hagig", "hagig-local")),
-            ("local", "hagig-local", "Hagig-Local", ("hagig", "hagig-remote")),
-        ):
+    def test_dmg_and_checksum_for_each_build_mode_and_no_cask(self):
+        for mode, prefix in (("full", "Hagig"), ("remote", "Hagig-Remote"), ("local", "Hagig-Local")):
             with self.subTest(mode=mode):
                 result = self.package(mode)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -470,33 +466,18 @@ print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest(), sys.argv[1])' 
                 self.assertIn("/Hagig.app/Contents/Info.plist", listed)
                 self.assertEqual((self.out / f"{dmg.name}.sha256").read_text(),
                                  f"{digest}  {dmg.name}\n")
-                cask = (self.out / f"{token}.rb").read_text()
-                self.assertTrue(cask.startswith(f'cask "{token}" do\n'))
-                self.assertIn('  version "0.3.1"\n', cask)
-                self.assertIn(f'  sha256 "{digest}"\n', cask)
-                url = re.search(r'^  url "([^"]+)"$', cask, re.M).group(1)
-                self.assertEqual(url.replace("#{version}", "0.3.1"),
-                                 "https://github.com/mattjmcnaughton/hagig/releases/download/"
-                                 f"v0.3.1/{dmg.name}")
-                self.assertIn("  conflicts_with cask: [\n"
-                              + "".join(f'    "{c}",\n' for c in conflicts) + "  ]\n", cask)
-                # --zap removes every provider's Keychain key and the runtime folder.
-                for provider in ("openai", "openrouter", "custom"):
-                    self.assertIn(provider, cask[cask.index("zap script:"):])
-                self.assertIn("delete-generic-password -s com.mattjmcnaughton.hagig.api-key", cask)
-                self.assertIn("DARWIN_USER_TEMP_DIR)hagig", cask)
-                self.assertIn('  binary "#{appdir}/Hagig.app/Contents/Helpers/hagig"\n', cask)
-                self.assertNotIn("@", cask)
+                # Publishing is the DMG and its checksum only; casks come from write-cask.sh.
                 self.assertEqual(sorted(p.name for p in self.out.iterdir()),
-                                 sorted([dmg.name, f"{dmg.name}.sha256", f"{token}.rb"]))
+                                 sorted([dmg.name, f"{dmg.name}.sha256"]))
                 shutil.rmtree(self.out)
 
     def test_existing_output_unverified_app_or_bad_input_writes_nothing(self):
         self.out.mkdir()
-        (self.out / "hagig.rb").write_text("earlier cask")
+        earlier = self.out / "Hagig-0.3.1-arm64.dmg.sha256"
+        earlier.write_text("earlier checksum")
         self.assertNotEqual(self.package().returncode, 0)
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["hagig.rb"])
-        self.assertEqual((self.out / "hagig.rb").read_text(), "earlier cask")
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [earlier.name])
+        self.assertEqual(earlier.read_text(), "earlier checksum")
         shutil.rmtree(self.out)
         for change, value in (("CODESIGN_EXIT", "1"), ("APP_VERSION", "0.3")):
             with self.subTest(change=change):
@@ -512,6 +493,88 @@ print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest(), sys.argv[1])' 
         self.stub("uname", "echo Linux")
         self.assertNotEqual(self.package().returncode, 0)
         self.assertFalse(self.out.exists() and any(self.out.iterdir()))
+
+
+class CaskContracts(unittest.TestCase):
+    """write-cask.sh against a stand-in published release served over file://."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="hagig cask contracts ")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.releases = self.root / "releases"
+        self.tap = self.root / "homebrew tap"
+        (self.tap / ".git").mkdir(parents=True)
+        self.env = {"PATH": "/usr/bin:/bin", "HAGIG_RELEASE_BASE": self.releases.as_uri()}
+
+    def publish(self, version, name, data, listed_digest=None):
+        folder = self.releases / f"v{version}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+        digest = listed_digest or hashlib.sha256(data).hexdigest()
+        (folder / f"{name}.sha256").write_text(f"{digest}  {name}\n")
+        return digest
+
+    def write(self, *args):
+        return subprocess.run(["/bin/bash", str(SOURCE / "write-cask.sh"), *args],
+                              env=self.env, capture_output=True, text=True)
+
+    def test_cask_carries_the_published_checksum_for_each_mode(self):
+        for mode, token, prefix, conflicts in (
+            ("full", "hagig", "Hagig", ("hagig-local", "hagig-remote")),
+            ("remote", "hagig-remote", "Hagig-Remote", ("hagig", "hagig-local")),
+            ("local", "hagig-local", "Hagig-Local", ("hagig", "hagig-remote")),
+        ):
+            with self.subTest(mode=mode):
+                name = f"{prefix}-0.3.1-arm64.dmg"
+                digest = self.publish("0.3.1", name, f"image {mode}".encode())
+                result = self.write("0.3.1", mode, str(self.tap))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                cask = (self.tap / "Casks" / f"{token}.rb").read_text()
+                self.assertTrue(cask.startswith(f'cask "{token}" do\n'))
+                self.assertIn('  version "0.3.1"\n', cask)
+                self.assertIn(f'  sha256 "{digest}"\n', cask)
+                url = re.search(r'^  url "([^"]+)"$', cask, re.M).group(1)
+                self.assertEqual(url.replace("#{version}", "0.3.1"),
+                                 f"https://github.com/mattjmcnaughton/hagig/releases/download/v0.3.1/{name}")
+                self.assertIn("  conflicts_with cask: [\n"
+                              + "".join(f'    "{c}",\n' for c in conflicts) + "  ]\n", cask)
+                # --zap removes every provider's Keychain key and the runtime folder.
+                for provider in ("openai", "openrouter", "custom"):
+                    self.assertIn(provider, cask[cask.index("zap script:"):])
+                self.assertIn("delete-generic-password -s com.mattjmcnaughton.hagig.api-key", cask)
+                self.assertIn("DARWIN_USER_TEMP_DIR)hagig", cask)
+                self.assertIn('  binary "#{appdir}/Hagig.app/Contents/Helpers/hagig"\n', cask)
+                self.assertNotIn("@", cask)
+
+    def test_updating_replaces_the_previous_version(self):
+        self.publish("0.3.1", "Hagig-0.3.1-arm64.dmg", b"old")
+        new = self.publish("0.3.2", "Hagig-0.3.2-arm64.dmg", b"new")
+        self.assertEqual(self.write("0.3.1", "full", str(self.tap)).returncode, 0)
+        self.assertEqual(self.write("0.3.2", "full", str(self.tap)).returncode, 0)
+        cask = (self.tap / "Casks/hagig.rb").read_text()
+        self.assertIn('  version "0.3.2"\n', cask)
+        self.assertIn(f'  sha256 "{new}"\n', cask)
+
+    def test_unpublished_mismatched_or_bad_input_writes_nothing(self):
+        cask = self.tap / "Casks/hagig.rb"
+        # No release for this version yet.
+        self.assertNotEqual(self.write("0.3.1", "full", str(self.tap)).returncode, 0)
+        self.assertFalse(cask.exists())
+        # A DMG that does not match its published checksum.
+        self.publish("0.3.1", "Hagig-0.3.1-arm64.dmg", b"tampered", listed_digest="a" * 64)
+        result = self.write("0.3.1", "full", str(self.tap))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match", result.stderr)
+        self.assertFalse(cask.exists())
+        for args in (("v0.3.1", "full", str(self.tap)), ("0.3.1", "cloud", str(self.tap)),
+                     ("0.3.1", "full", "homebrew-tap"), ("0.3.1", "full")):
+            with self.subTest(args=args):
+                self.assertEqual(self.write(*args).returncode, 2)
+        shutil.rmtree(self.tap / ".git")
+        self.publish("0.3.2", "Hagig-0.3.2-arm64.dmg", b"fine")
+        self.assertNotEqual(self.write("0.3.2", "full", str(self.tap)).returncode, 0)
+        self.assertFalse(cask.exists())
 
 
 if __name__ == "__main__":

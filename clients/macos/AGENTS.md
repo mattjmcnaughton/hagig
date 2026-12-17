@@ -657,13 +657,19 @@ Publishing a release and writing the tap still need explicit approval.
 - `package-dmg.sh /abs/Hagig.app /abs/out` verifies the seal, `ditto`s the app
   (keeping the xattrs that hold the helper script's signature) beside an
   `/Applications` link, `hdiutil create -format ULFO`, and writes
-  `Hagig[-Local|-Remote]-X.Y.Z-arm64.dmg`, its `.sha256` and the cask
-  (`hagig`, `hagig-local` or `hagig-remote`, from `build.json`'s mode), whose
-  URL is the `vX.Y.Z` GitHub release asset. It never overwrites. Signing is
-  untouched: a Developer ID stage signs and notarizes the app before this step
-  and signs, notarizes and staples the DMG after it; names, checksum and cask
-  stay the same. DMG bytes differ between runs, so a cask belongs to the DMG
-  it was written with.
+  `Hagig[-Local|-Remote]-X.Y.Z-arm64.dmg` and its `.sha256`, nothing else. It
+  never overwrites. Signing is untouched: a Developer ID stage signs and
+  notarizes the app before this step and signs, notarizes and staples the DMG
+  after it; names and checksum file stay the same.
+- Publishing and the tap are two separate steps (owner decision 2026-12-17).
+  `write-cask.sh X.Y.Z full|local|remote /abs/tap-checkout` (`just cask`) works
+  only from a published release: it downloads `<dmg>.sha256` and the DMG from
+  the `vX.Y.Z` release, requires the DMG to hash to the published value, and
+  writes or replaces `Casks/<token>.rb` (`hagig`, `hagig-local`,
+  `hagig-remote`). It never commits or pushes the tap. The template lives
+  here, not in the tap, because the cask's uninstall and zap steps depend on
+  this repo's helper and paths; the tap holds only generated casks.
+  `HAGIG_RELEASE_BASE` overrides the download base (tests use `file://`).
 - The cask: `conflicts_with` the other two, `depends_on arch: :arm64` and
   `macos: :sequoia`, `binary` link to the helper, `uninstall quit:` then
   `script:` the old bundle's `hagig stop` (Homebrew runs them in that order,
@@ -678,9 +684,10 @@ Publishing a release and writing the tap still need explicit approval.
 - `smoke-dmg.sh /abs/X.dmg`: checksum, image layout, version, seal and notices
   in the mounted image, the CLI's `status` through a symlink in a bin
   directory, then `smoke-bundle.sh` on a copy `ditto`ed out of it.
-- `.github/workflows/release.yml` runs these for both full and remote on a
-  `vX.Y.Z` tag and uploads the files as a workflow artifact, read-only;
-  creating the GitHub release and writing the tap are manual (README).
+- `.github/workflows/release.yml` runs `package-dmg.sh` and `smoke-dmg.sh`
+  for both full and remote on a `vX.Y.Z` tag and uploads the DMGs and
+  checksums as a workflow artifact, read-only; creating the GitHub release and
+  writing the tap are manual (README).
 
 Hosted run, 2026-12-14, Amp Mac satellite (macOS 27.2 arm64 VM, Xcode 27.2, uv
 0.12.9, Homebrew 7.0.12), not a physical Mac or CI: remote and full built with

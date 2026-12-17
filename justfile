@@ -26,9 +26,13 @@ build-local:
 build-remote:
     bash clients/macos/bundle.sh build remote
 
-# Package the build as a release DMG, its SHA-256 and a Homebrew cask in clients/macos/.build/release (build with HAGIG_VERSION=X.Y.Z for a release)
+# Package the build as a release DMG and its SHA-256 in clients/macos/.build/release (build with HAGIG_VERSION=X.Y.Z for a release)
 dmg:
     bash clients/macos/package-dmg.sh "{{justfile_directory()}}/{{build_app}}" "{{justfile_directory()}}/clients/macos/.build/release"
+
+# Write the cask for a published release into a homebrew-tap checkout, e.g. `just cask 0.1.0 remote ~/src/homebrew-tap`
+cask version mode tap:
+    bash clients/macos/write-cask.sh "{{version}}" "{{mode}}" "$(cd "{{tap}}" && pwd -P)"
 
 # Move the build to ~/Applications/Hagig.app (the previous one is kept in .build) and open it
 install: _quit

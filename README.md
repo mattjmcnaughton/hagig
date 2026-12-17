@@ -10,12 +10,23 @@ your machine, and nothing is kept after you dismiss it. An optional, off-by-defa
 [external mode](#external-transcription-opt-in) sends recordings to a
 speech-to-text API you choose instead.
 
+**Hagig is available through Homebrew** from
+[mattjmcnaughton/homebrew-tap](https://github.com/mattjmcnaughton/homebrew-tap),
+for Apple Silicon Macs on macOS 15 or later. No Xcode needed:
+
+```sh
+brew install --cask mattjmcnaughton/tap/hagig          # transcribes on your Mac
+brew install --cask mattjmcnaughton/tap/hagig-remote   # external speech-to-text API only
+```
+
+macOS blocks the first launch because the app is not notarized; approve it
+once as described in [Install a release](#install-a-release-no-xcode).
+
 > [!WARNING]
 > Hagig is an **experimental development build**, not an accepted alpha.
 > Releases are [unnotarized DMGs and a Homebrew cask](#install-a-release-no-xcode)
-> that macOS blocks until you approve them; none is published yet, so for now
-> you build it from source on an Apple Silicon Mac. It has run end to end on
-> hosted macOS machines, but not yet been accepted on a physical Mac. See
+> that macOS blocks until you approve them. It has run end to end on hosted
+> macOS machines, but not yet been accepted on a physical Mac. See
 > [Project status](#project-status).
 
 <table>
@@ -39,8 +50,8 @@ surface appears in a menu-bar popover and follows the system appearance.*
 
 ## Quick start
 
-1. **Install:** `brew install --cask mattjmcnaughton/tap/hagig` once a release
-   is published ([no Xcode needed](#install-a-release-no-xcode)), or build it:
+1. **Install:** `brew install --cask mattjmcnaughton/tap/hagig`
+   ([no Xcode needed](#install-a-release-no-xcode)), or build it:
    `just build`, then `just install` (needs Xcode, uv and just; see
    [Installation](#installation)). The first time, choose a model from the
    menu-bar microphone's download button.
@@ -112,9 +123,6 @@ Hagig is a self-contained `Hagig.app` that carries its own Python, so running
 it needs no Xcode, Python or uv. Install a release, or build it from source.
 
 ### Install a release (no Xcode)
-
-> [!NOTE]
-> No release is published yet. Until one is, [build from source](#1-install-the-tools).
 
 Releases need an Apple Silicon Mac on macOS 15 or later. Each comes in two
 builds:
@@ -475,23 +483,36 @@ ln -s "$HOME/Applications/Hagig.app/Contents/Helpers/hagig" ~/.local/bin/hagig
 
 ### Publishing a release (maintainers)
 
-A version tag runs `.github/workflows/release.yml` on a GitHub-hosted Mac. It
-builds both apps with that version, packages each with
-`clients/macos/package-dmg.sh` (DMG, `.sha256` and cask), checks both DMGs with
+Two separate steps: publish the DMGs, then point the casks at them.
+
+**1. Publish the DMGs.** A version tag runs `.github/workflows/release.yml` on a
+GitHub-hosted Mac. It builds both apps with that version, packages each with
+`clients/macos/package-dmg.sh` (DMG and `.sha256`), checks both with
 `clients/macos/smoke-dmg.sh` and uploads them as a workflow artifact. The
-workflow has read-only permissions; publishing is manual:
+workflow has read-only permissions, so creating the release is manual:
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
 gh run download <run-id> -n hagig-v0.1.0 -D dist
 gh release create v0.1.0 --draft --prerelease --title "Hagig 0.1.0" \
   dist/*.dmg dist/*.sha256
-# Check the draft, publish it, then copy dist/hagig.rb and
-# dist/hagig-remote.rb into mattjmcnaughton/homebrew-tap's Casks/.
+# Check the draft, then publish it.
 ```
 
 Locally, `HAGIG_VERSION=0.1.0 just build` (or `build-remote`) then `just dmg`
-writes the same three files to `clients/macos/.build/release/`.
+writes the same files to `clients/macos/.build/release/`.
+
+**2. Update the tap.** From a checkout of
+[mattjmcnaughton/homebrew-tap](https://github.com/mattjmcnaughton/homebrew-tap),
+write each cask from the published release. `write-cask.sh` downloads the DMG
+and its `.sha256` from the release, refuses a mismatch, and writes
+`Casks/hagig.rb` or `Casks/hagig-remote.rb`; it never commits:
+
+```sh
+just cask 0.1.0 full ~/src/homebrew-tap
+just cask 0.1.0 remote ~/src/homebrew-tap
+cd ~/src/homebrew-tap && git add Casks && git commit -m "hagig 0.1.0" && git push
+```
 
 ## Privacy
 
