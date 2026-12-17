@@ -114,8 +114,8 @@ source code character by character.
 - **[just](https://just.systems)**, which runs the build, install and uninstall
   recipes in the repository's `justfile`.
 - About 1.5 GB of disk for the app (it bundles Python, PyTorch and MLX), plus
-  1.5–4 GB for a model. The external-only build (`just build-remote`) is much
-  smaller and needs no model.
+  1.5–4 GB for a model. The external-only build (`just build-remote`) is about
+  160 MB and needs no model.
 
 ## Installation
 
@@ -198,9 +198,10 @@ just install
 and the opt-in external mode. `just build-local` leaves external transcription
 out entirely; `just build-remote` leaves out PyTorch, transformers, MLX and
 every local model, for a Mac that will only use an external API. The build
-downloads the locked
-Python packages, which is its only network step, and takes several minutes the
-first time. It uses `/Applications/Xcode_16.4.app` if that exists, otherwise the
+downloads the locked Python packages from PyPI, a Python runtime through uv
+(from Astral's `releases.astral.sh` by default) and the Swift packages from
+GitHub, which are its only network steps, and takes several minutes the first
+time. It uses `/Applications/Xcode_16.4.app` if that exists, otherwise the
 Xcode that `xcode-select -p` shows. To pick one, prefix the command, for example
 `DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer just build`.
 
@@ -358,7 +359,8 @@ so only `gpt-transcribe` is suggested for it.
 The API key is stored in your login Keychain (service
 `com.mattjmcnaughton.hagig.api-key`, one item per provider), never in the
 settings file or logs. Settings shows only whether one is saved, with
-**Replace…** and **Remove**. From a terminal:
+**Replace…** and **Remove**. `just uninstall` deletes every saved key. From a
+terminal:
 
 ```sh
 read -rs KEY && printf '%s\n' "$KEY" | hagig key set openrouter; unset KEY
@@ -465,11 +467,16 @@ deletes:
 | --- | --- |
 | The app | `~/Applications/Hagig.app`, plus any builds in `clients/macos/.build/` |
 | Settings | `~/.config/hagig` |
-| Models (1.5–4 GB each) | `~/.local/share/hagig` |
+| Models (1.5–4 GB each; none in the external-only build) | `~/.local/share/hagig` |
 | Logs | `~/.local/state/hagig` |
-| Service runtime files | `hagig` in your per-user temporary folder |
+| Service runtime files | `hagig` in your per-user temporary folder, or in `$XDG_RUNTIME_DIR` if you set it |
+| API keys for external transcription | Login Keychain, service `com.mattjmcnaughton.hagig.api-key` (openai, openrouter and custom) |
 
-It leaves the clone and uv's download cache alone; delete the clone yourself.
+It leaves alone the clone, uv's download cache (`~/.cache/uv`) and the Python
+uv downloaded (`~/.local/share/uv/python`), which other projects may use, and
+a small graphics cache macOS creates for the app
+(`$(getconf DARWIN_USER_CACHE_DIR)com.mattjmcnaughton.hagig`). Delete those
+yourself if you want them gone.
 
 ### Running `hagig` without the full path
 

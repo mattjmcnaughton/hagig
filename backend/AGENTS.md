@@ -436,13 +436,17 @@ install|list`, `settings show|set`):
 - `uninstall [--yes]`: lists the settings directory (`config_file(env).parent`),
   the state directory holding the logs (`logs_dir(env).parent`),
   the data directory (`models_dir(env).parent`) and the runtime directory
-  (`paths.runtime_dir`, which computes without creating) and asks; declining
+  (`paths.runtime_dir`, which computes without creating), plus, when the
+  Keychain is available, the saved API keys, and asks; declining
   or EOF is `cancelled` (exit 1) and changes nothing. Then it runs `stop`'s
   logic, holds `ServerLock` (`server_running` if another server took it) and,
   when the models directory is a real directory, its install lock
   (`install_in_progress`), and `shutil.rmtree`s data, config, state, then runtime;
   a symlinked top level or any other filesystem error is `uninstall_failed`
-  (an earlier directory may already be gone; rerunning is safe). It never
+  (an earlier directory may already be gone; rerunning is safe). Then it
+  deletes the Keychain item of every provider in `credentials.PROVIDERS`
+  (absent is fine; a failure is `credential_write_failed` after the
+  directories are gone). It never
   deletes the app bundle it runs from: it prints that bundle's path (from
   `sys.executable`) and `tccutil reset Microphone com.mattjmcnaughton.hagig`
   to finish after quitting the app.

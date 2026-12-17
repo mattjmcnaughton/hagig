@@ -3,9 +3,9 @@
 `start` starts or attaches to the server; `status` and `stop` never start one.
 `transcribe` reserves a request, decodes the WAV file, uploads canonical audio
 and prints only the text on stdout. `uninstall` stops the server and removes
-settings, models, logs and runtime files. stderr carries stable codes only. Exit
-codes: 0 success (including no speech), 1 failure, 2 usage or configuration
-error, 3 busy, 130 interrupted.
+settings, models, logs, runtime files and saved API keys. stderr carries stable
+codes only. Exit codes: 0 success (including no speech), 1 failure, 2 usage or
+configuration error, 3 busy, 130 interrupted.
 """
 
 import contextlib
@@ -289,12 +289,14 @@ def uninstall(
         bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")
     ] = False,
 ) -> None:
-    """Stop the server and remove settings, models, logs and runtime files.
+    """Stop the server and remove settings, models, logs, runtime files and keys.
 
-    The app bundle is left in place; the command prints how to remove it.
-    Exit 0 removed, 1 failure or declined.
+    On macOS it also deletes the API keys saved in the login Keychain for
+    every provider. The app bundle is left in place; the command prints how
+    to remove it. Exit 0 removed, 1 failure or declined.
     """
     env = os.environ
+    keychain = Keychain()
     code = None
     try:
         config = config_file(env).parent
@@ -310,6 +312,9 @@ def uninstall(
         typer.echo("This stops the Hagig server and permanently removes:")
         for path in (config, data, state, runtime):
             typer.echo(f"  {path}")
+        if keychain.available:
+            names = ", ".join(PROVIDERS)
+            typer.echo(f"  API keys saved in the login Keychain ({names})")
         typer.echo("Quit Hagig first, or it starts the server again.")
         confirmed = False
         with contextlib.suppress(typer.Abort):
@@ -320,7 +325,15 @@ def uninstall(
     runtime, sock = _runtime(env)
     _stop_server(runtime, sock)
     _remove(runtime, models, (data, config, state))
-    typer.echo("Removed Hagig's settings, models, logs and runtime files.")
+    if keychain.available:
+        try:
+            for provider in PROVIDERS:
+                keychain.remove(provider)
+        except CredentialError as error:
+            code = error.code
+        if code is not None:
+            _fail(code)
+    typer.echo("Removed Hagig's settings, models, logs, runtime files and API keys.")
     # Never delete the bundle this CLI runs from, under a possibly running app.
     bundle = _app_bundle()
     typer.echo("To finish, quit Hagig, then delete the app and its microphone access:")

@@ -3,7 +3,11 @@
 Audited: 2026-11-24, at commit `20bf34d` on `main` (2026-11-22), then updated
 2026-12-06 for the commit that ships it, which upgrades fastapi to 0.165.0 and
 filelock to 4.3.2 to clear their advisories, and again 2026-12-07 for opt-in
-external transcription (§2.3.1), which adds no dependency. Re-check this document after a
+external transcription (§2.3.1), which adds no dependency, and again
+2026-12-17 for the uninstall's removal of saved API keys and for a check of
+the external-only build (`just build-remote`) on a hosted Mac, which
+corrected the runtime download source, the socket location and the leftovers
+after uninstall. Re-check this document after a
 dependency, model or sandbox change; it describes those commits, not later
 ones.
 
@@ -37,10 +41,11 @@ be left out of the build entirely (`just build-local`). The main questions for
 a security team are not privacy leaks. They are:
 
 - **an unreviewed binary:** you build it yourself and it is signed ad hoc;
-- **a large dependency set:** it bundles 62 Python packages, including
-  PyTorch, and resolves 19 Swift source packages. Two pins (anyio and
-  swift-crypto) are in the range of recently published advisories, though
-  neither appears reachable in Hagig's use;
+- **a large dependency set:** the default build bundles 62 Python packages,
+  including PyTorch, and resolves 19 Swift source packages (the external-only
+  build bundles 31 Python packages, without PyTorch, transformers or MLX).
+  Two pins (anyio and swift-crypto) are in the range of recently published
+  advisories, though neither appears reachable in Hagig's use;
 - **an early-stage project:** it has not yet been accepted on a physical Mac.
 
 None of these blocks installation, but each is the kind of thing a corporate
@@ -56,8 +61,8 @@ policy may have a rule about.
 | Which permissions does it ask for? | Microphone only. Global shortcuts use an API that needs no Accessibility or Input Monitoring permission.[^hotkey] It never reads other apps' text and never pastes or presses Return. |
 | Does it listen all the time? | No. It records only after you press Record or the shortcut, stops after five minutes at most, and shows a recording indicator in the menu bar. |
 | Clipboard? | **Copy** writes with Apple's current-device-only option, so Universal Clipboard does not send the text to your iPhone or other Macs.[^pasteboard] Clipboard managers and the app you paste into can still keep it. |
-| Is it running in the background? | A per-user service stays running after the app quits: the server, and after the first dictation the worker with the model loaded (1.6–4 GB of memory, with no idle unloading).[^warm] It is reachable only through a private file socket (no TCP port).[^socket] `just stop` stops it. |
-| Can it be fully removed? | Mostly. `just uninstall` lists and removes the app, settings, models, logs and runtime files, and tries to reset the microphone permission (it warns if that fails). It leaves the cloned repository, uv's download cache, a disabled login-item record kept by macOS, and the build tools (Xcode, uv, just).[^readme-uninstall][^uninstall] |
+| Is it running in the background? | A per-user service stays running after the app quits: the server, and after the first dictation the worker with the model loaded (1.6–4 GB of memory, with no idle unloading).[^warm] In external mode, the only mode of the external-only build, the worker loads no model; it holds the API key in memory instead, until the service stops. It is reachable only through a private file socket (no TCP port).[^socket] `just stop` stops it. |
+| Can it be fully removed? | Mostly. `just uninstall` lists and removes the app, settings, models, logs, runtime files and any API keys saved in the login Keychain, and tries to reset the microphone permission (it warns if that fails). It leaves the cloned repository, uv's download cache and the Python it downloaded, a small graphics cache macOS creates for the app (`$(getconf DARWIN_USER_CACHE_DIR)com.mattjmcnaughton.hagig`), a disabled login-item record kept by macOS, and the build tools (Xcode, uv, just).[^readme-uninstall][^uninstall] |
 
 ### Risk summary
 
@@ -66,7 +71,7 @@ Ranked from most to least likely to matter to a corporate security team.
 | # | Risk | Severity | Why it is acceptable, or what to do |
 | --- | --- | --- | --- |
 | 1 | **Unreviewed, ad-hoc-signed binary.** You build it locally, or install a release DMG or cask that needs a Gatekeeper override; it is not notarized and does not use the hardened runtime. Endpoint tools (Santa, Jamf, CrowdStrike) may block it or flag it.[^santa] | Medium (policy) | Ask before installing. Offer the commit SHA, this document, and the SHA-256 of the built executables for a binary allowlist rule (§2.11). Santa's code-hash (CDHASH) rules do not apply to this build. |
-| 2 | **Large dependency set.** 62 Python packages and 19 resolved Swift packages, with PyTorch, transformers and MLX the largest. Any of them could carry a vulnerability or a compromised release. Maintainers' own advisories, published 2026-10-20 to 2026-11-22, covered four pins; fastapi and filelock have since been upgraded past theirs. Still in range: **anyio 4.16.0** (high, shell injection, no fix yet) and **swift-crypto 4.5.2** (three, one critical). OSV, the usual scanner database, lists none of them.[^py-adv][^swift-crypto] | Medium | Neither appears reachable (§2.6): Hagig calls none of the affected anyio functions, and swift-crypto is not linked into the app (confirmed from the built binary's symbols). Track anyio for a fix; moving to swift-crypto 5.1.2+ needs a check against Xcode 16.4. Python versions and hashes are pinned in `uv.lock`; packages newer than one week are excluded whenever the lock is regenerated.[^exclude-newer] Some build inputs are not pinned (§2.6). |
+| 2 | **Large dependency set.** 62 Python packages (31 in the external-only build) and 19 resolved Swift packages, with PyTorch, transformers and MLX the largest. Any of them could carry a vulnerability or a compromised release. Maintainers' own advisories, published 2026-10-20 to 2026-11-22, covered four pins; fastapi and filelock have since been upgraded past theirs. Still in range: **anyio 4.16.0** (high, shell injection, no fix yet) and **swift-crypto 4.5.2** (three, one critical). OSV, the usual scanner database, lists none of them.[^py-adv][^swift-crypto] | Medium | Neither appears reachable (§2.6): Hagig calls none of the affected anyio functions, and swift-crypto is not linked into the app (confirmed from the built binary's symbols). Track anyio for a fix; moving to swift-crypto 5.1.2+ needs a check against Xcode 16.4. Python versions and hashes are pinned in `uv.lock`; packages newer than one week are excluded whenever the lock is regenerated.[^exclude-newer] Some build inputs are not pinned (§2.6). |
 | 3 | **Network isolation covers networking only, and only for the speech model.** The speech model runs in a separate process that macOS blocks from the network. It can still read and write your files like any program you run. The app, server and CLI have no such block. Apple has deprecated the mechanism (`sandbox-exec`), though Chrome and OpenAI Codex still rely on it.[^seatbelt-profile][^seatbelt-status] | Low–Medium | It stops libraries from using the network incidentally (telemetry, auto-download, update checks). It does not contain deliberately malicious code in a dependency or model loader: an allow-default profile leaves known escapes, and file access allows indirect routes (§2.4). Defense in depth, not a full sandbox. Leave `network_isolation = "required"` (the default) on. |
 | 4 | **Model provenance.** You pick between Qwen3-ASR (Alibaba Cloud) and Whisper (OpenAI, converted with Apple's script). Some organizations have rules about Chinese-origin model weights.[^sovereignty] | Low (technical), possibly policy | Weights are data: safetensors files downloaded from a pinned revision and checked against recorded SHA-256 hashes (Whisper's converted weights are hashed at install, not against a published value), loaded without model-supplied Python code.[^manifest] Qwen also ships a Jinja chat template, which transformers renders; the native parsers and the template are trust boundaries that the hash pinning covers. Running them locally sends nothing back to the publisher. If your policy restricts Qwen, choose **Whisper large-v3 turbo**. |
 | 5 | **Whisper setup runs a downloaded script.** Installing Whisper runs Apple's `convert.py` from GitHub once, outside the network sandbox, and it imports PyTorch. | Low | It is pinned to one commit and checked by SHA-256 before it runs, and it gets a stripped environment with offline settings.[^installer] Qwen needs no script. |
@@ -142,7 +147,7 @@ Passing one does not establish the others. The project's own records state that
 
 ```
 Hagig.app (Swift, menu bar)    ── microphone, editor, Copy
-   │  HTTP/1.1 over a Unix socket (0600, in a 0700 per-user temp dir)
+   │  HTTP/1.1 over a Unix socket (0600, in a 0700 per-user runtime dir, §2.8)
    ▼
 hagig server (Python, FastAPI/uvicorn)   ── settings, request state, logs
    │  stdin/stdout pipes, length-prefixed frames
@@ -172,7 +177,7 @@ hagig CLI  ── `model install`: the only runtime code that makes network requ
 
 | When | Destination | Initiated by | Verification |
 | --- | --- | --- | --- |
-| `just build` | PyPI (`files.pythonhosted.org`), uv's Python runtime downloads (python-build-standalone on GitHub), SwiftPM fetches from GitHub | You | `uv sync --frozen` installs exactly the lockfile's versions and SHA-256 hashes; Swift resolves from `Package.resolved`, but plain `swift build` may update it, so check `git status` after building. The `hatchling` build backend is resolved at build time and not locked (§2.6).[^bundle][^unpinned] |
+| `just build` | PyPI (`files.pythonhosted.org`), uv's Python runtime download (a python-build-standalone build from Astral's mirror, `releases.astral.sh`, unless `UV_PYTHON_INSTALL_MIRROR` names another),[^pbs] SwiftPM fetches from GitHub | You | `uv sync --frozen` installs exactly the lockfile's versions and SHA-256 hashes; Swift resolves from `Package.resolved`, but plain `swift build` may update it, so check `git status` after building. The `hatchling` build backend is resolved at build time and not locked (§2.6).[^bundle][^unpinned] |
 | **Download…** a model | `huggingface.co` and its CDN (`*.hf.co`, `*.huggingface.co`); `raw.githubusercontent.com` for Whisper's converter | You, after a confirmation dialog | HTTPS only, default port only, at most five redirects, each checked against the allowed hosts; the size and SHA-256 of every file are checked while streaming.[^installer] |
 | Behind a corporate proxy | same hosts | n/a | The downloader ignores proxy variables and `SSL_CERT_FILE` (`trust_env=False`) and uses certifi's CA bundle, so a required proxy or TLS-inspecting gateway makes the download fail rather than pass through. Allow `huggingface.co`, its CDN hosts (a reviewer saw `us.gcp.cdn.hf.co`) and `raw.githubusercontent.com`.[^proxy] |
 | External mode (opt-in) | The configured provider's `<base>/audio/transcriptions` only | You, by choosing External API; then each recording | The remote worker's one outbound connection; see §2.3.1. |
@@ -237,7 +242,10 @@ command line, an environment variable, `config.toml`, a log or an error. The
 server reads it each time it starts a remote worker and passes it on the pipe.
 Limits: because the item trusts `security` itself, any program running as you
 can read it without a prompt (the same-user trust in risk 7), and it is in
-the worker's memory while it runs.[^credentials]
+the worker's memory while it runs; a warm worker keeps it until the service
+stops. `hagig key remove <provider>` (the app's **Remove**) deletes one item,
+and `hagig uninstall`, which `just uninstall` runs, deletes the items for all
+three providers.[^credentials][^uninstall]
 
 **No fallback.** If the provider is unreachable, refuses the key or returns
 an error, the recording ends with `external_unreachable`,
@@ -247,7 +255,8 @@ the Mac instead and never downloads a model in response. Switching back to
 local is a choice in Settings.[^protocol]
 
 **What external mode skips.** No model download, no model in memory (local
-models take 1.6–4 GB), and no network sandbox for that worker, because it
+models take 1.6–4 GB; the remote worker's own memory use has not been
+measured), and no network sandbox for that worker, because it
 needs the network. These are skipped per launch, from the settings. To skip
 them at install time, `just build-remote` builds an app without PyTorch,
 transformers, MLX or local models; `just build-local` builds one without the
@@ -347,16 +356,20 @@ build excludes development tools (pytest, ruff, ty) and platform-only packages t
 macOS does not install: `torch+cpu` (Linux), `httpx2-jsfetch` (browser
 WebAssembly) and `colorama` (Windows).
 
-The app ships **62 third-party Python packages** and a Python 3.12 runtime, and
-its Swift build resolves **19 source packages**, of which 12 are linked into
-the app according to the package manifests (Part 3). [Part 3](#part-3-software-bill-of-materials-sbom) lists
+The default build (`just build`) and the local-only build (`just
+build-local`) ship **62 third-party Python packages** and a Python 3.12
+runtime. The external-only build (`just build-remote`) ships only the 31
+server and CLI packages and the runtime; its bundle step fails if torch,
+transformers or MLX is present. Every build's Swift side resolves **19 source
+packages**, of which 12 are linked into the app according to the package
+manifests (Part 3). [Part 3](#part-3-software-bill-of-materials-sbom) lists
 each one with its publisher, what it does and why it is included. In short:
 
 | Group | Count | Largest or most security-relevant |
 | --- | --- | --- |
-| Server and CLI | 31 | fastapi, uvicorn, pydantic, httpx |
-| Qwen engine (PyTorch) | 20 | torch, transformers, tokenizers, safetensors, huggingface-hub |
-| Whisper engine (MLX) | 11 | mlx, mlx-whisper, numba/llvmlite, scipy, tiktoken |
+| Server and CLI (every build) | 31 | fastapi, uvicorn, pydantic, httpx |
+| Qwen engine (PyTorch; not in the external-only build) | 20 | torch, transformers, tokenizers, safetensors, huggingface-hub |
+| Whisper engine (MLX; not in the external-only build) | 11 | mlx, mlx-whisper, numba/llvmlite, scipy, tiktoken |
 | Swift app (resolved) | 19 | async-http-client, swift-nio, swift-nio-ssl (bundles BoringSSL) |
 
 **Build-only tools** (not shipped): Xcode 16.4 or 27.2, uv and just; and the
@@ -465,10 +478,11 @@ so re-check on update.
 | --- | --- | --- |
 | `~/.config/hagig/config.toml` | Model choice, editor mode, vocabulary terms, shortcuts, isolation mode, transcription mode, provider, custom base URL and external model (never the API key) | Written atomically as `0600` by the bundled helper the app calls[^settings] |
 | `~/.local/share/hagig/models/` | Model files and an install record with their hashes | Hagig-created directories `0700` and downloads `0600`; Whisper's converted files use ordinary permissions[^model-perms] |
-| Login Keychain, service `com.mattjmcnaughton.hagig.api-key` | External providers' API keys, only if you save one | Keychain item; readable by programs running as you (§2.3.1) |
+| Login Keychain, service `com.mattjmcnaughton.hagig.api-key` | External providers' API keys, only if you save one (account `openai`, `openrouter` or `custom`) | Keychain item; readable by programs running as you (§2.3.1). Deleted by `hagig uninstall` |
 | `~/.local/state/hagig/logs/` | `app.log` and `server.log`: fixed event names and error codes, plus content-free usage metadata (timestamps, durations, byte counts, model, input source); about 1 MiB each plus one rotation | `0700` directory[^applog] |
-| Per-user temp dir `hagig/` | Socket and lock files | `0700` directory, `0600` files |
-| `$TMPDIR/torchinductor_<user>` | An empty directory that PyTorch creates on import | Content-free; recorded, not prevented[^audit49] |
+| `$XDG_RUNTIME_DIR/hagig/` when `XDG_RUNTIME_DIR` is an absolute path to a `0700` directory you own; otherwise the per-user temp dir's `hagig/` (`$(getconf DARWIN_USER_TEMP_DIR)hagig`) | Socket and lock files (`server.sock`, `server.lock`) | `0700` directory, `0600` files[^socket] |
+| `$TMPDIR/torchinductor_<user>` | An empty directory that PyTorch creates on import (default and local-only builds) | Content-free; recorded, not prevented; uninstall leaves it[^audit49] |
+| `$(getconf DARWIN_USER_CACHE_DIR)com.mattjmcnaughton.hagig/` | `com.apple.metalfe`, a graphics shader cache macOS creates when the app draws; no Hagig data | Created by macOS, seen with the external-only build; uninstall leaves it |
 
 Paths are the XDG defaults; `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and
 `XDG_STATE_HOME` move them. The vocabulary list is the only potentially
@@ -540,7 +554,8 @@ installed at first launch remain until IT or an admin removes them.
 - httpx2 and httpcore2 have no PyPI provenance attestations.
 - Whisper's converter runs outside the network sandbox, under a pinned hash.
 - External mode (off by default) sends audio to a third party under its terms,
-  from an unsandboxed worker; its API key is readable by same-user programs.
+  from an unsandboxed worker; its API key is readable by same-user programs
+  until you remove it or uninstall.
   The OpenRouter evidence is one recorded run on Linux plus hosted-macOS
   Keychain and bundle checks, not physical-Mac acceptance.
 - The sandbox mechanism is deprecated by Apple; a future macOS could remove it.
@@ -598,6 +613,10 @@ files it signs), and for Swift, a resolved package is not necessarily linked
 into the app. It leaves out development tools (pytest, ruff, ty) and
 packages macOS never installs: `torch+cpu` (Linux), `httpx2-jsfetch` (browser
 WebAssembly) and `colorama` (Windows).
+
+It lists the default build. The local-only build (`just build-local`) ships
+the same packages. The external-only build (`just build-remote`) ships §3.1,
+§3.2 and the Swift app, and none of §3.3 or §3.4.
 
 Column guide:
 
@@ -849,8 +868,15 @@ These are downloaded only when you choose a model. They are listed in §2.5.
 [^uninstall]: `justfile` (`uninstall`): `tccutil reset Microphone` with the
     warning "Could not reset microphone access; remove Hagig under Privacy &
     Security > Microphone", and "The clone and uv's download cache are left
-    alone." `clients/macos/AGENTS.md`: "macOS keeps the record as disabled",
-    and the microphone reset "could not be observed" on the hosted VM.
+    alone." It runs the helper's `uninstall --yes`, and
+    `backend/src/hagig/cli.py` (`uninstall`) deletes the Keychain items for
+    `openai`, `openrouter` and `custom` after the directories.
+    `clients/macos/AGENTS.md`: "macOS keeps the record as disabled",
+    and the microphone reset "could not be observed" on the hosted VM. A
+    hosted-Mac run of the external-only build on 2026-12-17 found
+    `DARWIN_USER_CACHE_DIR`'s `com.mattjmcnaughton.hagig/com.apple.metalfe`,
+    `~/.cache/uv` and `~/.local/share/uv/python/cpython-3.12.14-…` left after
+    `just uninstall`.
 
 [^same-user]: `clients/macos/Sources/HagigPresentation/SocketRequest.swift`
     checks that the runtime directory is `0700` and the socket `0600` and owned
@@ -1082,7 +1108,13 @@ These are downloaded only when you choose a model. They are listed in §2.5.
 
 [^pbs]: <https://github.com/astral-sh/python-build-standalone> ("maintained by
     Astral, the team behind uv"); its releases are immutable, with per-asset
-    SHA-256 digests and SLSA provenance attestations.
+    SHA-256 digests and SLSA provenance attestations. uv 0.12.9 downloads
+    them from Astral's mirror rather than GitHub: `uv python list
+    --show-urls` gives `https://releases.astral.sh/github/python-build-standalone/releases/download/…`,
+    and a 2026-12-17 `just build-remote` log fetched
+    `cpython-3.12.14+20260901-aarch64-apple-darwin-install_only_stripped.tar.gz`
+    from there. `UV_PYTHON_INSTALL_MIRROR` or `uv python install --mirror`
+    changes the source.
 
 [^otel]: opentelemetry-api `trace/__init__.py`: "a concrete no-op
     NonRecordingSpan that allows applications to use the API package alone
@@ -1145,7 +1177,11 @@ These are downloaded only when you choose a model. They are listed in §2.5.
 [^socket]: `backend/src/hagig/server.py` (bind under umask `0o177`, then check
     for mode `0600` and the owner's uid) and `backend/src/hagig/paths.py`
     (runtime directory `0700`, checked with `lstat`; symlinks and wrong
-    ownership fail closed).
+    ownership fail closed). `paths.runtime_dir` uses `$XDG_RUNTIME_DIR/hagig`
+    when that variable is absolute and names a `0700` directory you own,
+    otherwise `confstr(_CS_DARWIN_USER_TEMP_DIR)` plus `hagig` on macOS; a
+    hosted-Mac run on 2026-12-17 found `server.sock` and `server.lock` in
+    `/var/folders/…/T/hagig/`.
 
 [^infoplist]: `clients/macos/Info.plist`, `NSMicrophoneUsageDescription`: "Hagig
     uses the microphone only when you choose Record. Recordings stay in memory
